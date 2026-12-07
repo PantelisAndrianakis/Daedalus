@@ -1,0 +1,19 @@
+# User data and downloads Daedalus creates at runtime
+__pycache__/
+*.pyc
+.venv/
+backup/
+generated/
+llama.cpp/
+logs/
+models/
+plugins/
+projects/
+sd.cpp/
+temp/
+settings.json
+projects.json
+revision.txt
+update.lock
+tools/custom/*
+!tools/custom/__init__.py

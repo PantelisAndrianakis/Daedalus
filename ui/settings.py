@@ -1,0 +1,563 @@
+"""Settings pages, model selection and provider configuration."""
+import json
+import shutil
+import threading
+import tkinter as tk
+import webbrowser
+from collections.abc import Callable
+from pathlib import Path
+from tkinter import ttk
+
+from tools import _logs, coding_tools
+from core import mediagen, voice
+from core import server as localServer
+
+from chat.providers import cliModels
+from core.config import CLI_INSTALL, CLI_LOGIN, CLI_SHAPES, DEFAULTS, HERE, IS_WINDOWS, KV_TYPES, LOCAL_MODEL, LOCAL_PROVIDER, MEDIA_MODELS, MODEL_REPOS, NO_MMPROJ, PRESETS, UI_FONT, saveSettings, writeJson
+from core.models import ensureModel, isMmproj, missingModel, modelChoices, parseRepo, repoFiles, safeFiles, splitParts
+from core.server import setPort
+from core.system import SYSTEM, describeSystem, detectSystem, recommendPreset
+from ui.theme import MONO_FONT, MUTED, PANEL, SHELL, TEXT, WORKSPACE, roundedPanel
+
+ALIGNMENTS: dict[str, str] = {"Left": "left", "Middle": "center", "Right": "right"}
+
+class SettingsPanel:
+	def buildSettings(self, root: tk.Tk, style: ttk.Style, notebook: ttk.Notebook, chatTab: ttk.Frame, settingsTab: ttk.Frame) -> None:
+		nav: ttk.Frame = ttk.Frame(settingsTab, padding=(12, 16))
+		nav.pack(side="left", fill="y")
+		ttk.Button(nav, text="←   Back to chat", style="Section.TButton", command=lambda: notebook.select(chatTab), cursor="hand2").pack(fill="x")
+		ttk.Label(nav, text="Settings", font=(UI_FONT, 16, "bold")).pack(anchor="w", padx=11, pady=(25, 16))
+		surface: tk.Canvas = tk.Canvas(settingsTab, bg=SHELL, highlightthickness=0)
+		surface.pack(fill="both", expand=True, padx=(0, 8), pady=8)
+		body: tk.Frame = tk.Frame(surface, bg=WORKSPACE)
+		body.place(x=6, y=6, relwidth=1, relheight=1, width=-12, height=-12)
+
+		def drawSettings(event: tk.Event) -> None:
+			surface.delete("outline")
+			roundedPanel(surface, 1, 1, event.width - 1, event.height - 1, 15, WORKSPACE, "#202024")
+
+		surface.bind("<Configure>", drawSettings)
+		header: tk.Frame = tk.Frame(body, bg=WORKSPACE)
+		header.pack(fill="x", pady=(20, 12))
+		heading: tk.Label = tk.Label(header, bg=WORKSPACE, fg=TEXT, font=(UI_FONT, 16, "bold"))
+		heading.pack(side="left")
+		ttk.Button(header, text="Apply changes", style="Apply.TButton", cursor="hand2", command=self.apply).pack(side="right")
+		footer: tk.Frame = tk.Frame(body, bg=WORKSPACE)
+		footer.pack(side="bottom", fill="x", pady=(8, 16))
+		self.progress: ttk.Progressbar = ttk.Progressbar(footer, maximum=1000, length=1)
+		self.progress.pack(fill="x", pady=(0, 10))
+		for label, action in (("Stop", self.stop), ("Start", self.start)):
+			ttk.Button(footer, text=label, command=action, style="Action.TButton", cursor="hand2").pack(side="right", padx=(8, 0))
+
+		self.status: ttk.Label = ttk.Label(footer, text="Stopped", background=WORKSPACE, foreground=MUTED)
+		self.status.pack(side="left", fill="x", expand=True)
+		footer.bind("<Configure>", lambda event: self.status.configure(wraplength=max(120, event.width - 180)))
+		canvas: tk.Canvas = tk.Canvas(body, background=WORKSPACE, highlightthickness=0)
+		scroll: ttk.Scrollbar = ttk.Scrollbar(body, command=canvas.yview)
+		header.pack_configure(padx=24)
+		footer.pack_configure(padx=24)
+		canvas.configure(yscrollcommand=scroll.set)
+		canvas.pack(fill="both", expand=True)
+		pages: dict[str, tk.Frame] = {}
+		links: dict[str, ttk.Button] = {}
+		form: int = canvas.create_window(0, 0, anchor="nw")
+
+		def updateScroll(event: tk.Event | None = None) -> None:
+			if event and event.widget is canvas:
+				canvas.itemconfigure(form, width=event.width)
+			width: int = canvas.winfo_width()
+			height: int = canvas.winfo_height()
+			contentHeight: int = canvas.bbox(form)[3]
+			overflow: bool = contentHeight > height
+			if overflow != bool(scroll.winfo_manager()):
+				if overflow:
+					scroll.pack(side="right", fill="y", before=canvas)
+				else:
+					scroll.pack_forget()
+				right: int = 24 + scroll.winfo_reqwidth() if overflow else 24
+				header.pack_configure(padx=(24, right))
+				footer.pack_configure(padx=(24, right))
+			canvas.configure(scrollregion=(0, 0, width, max(height, contentHeight)))
+			if not overflow:
+				canvas.yview_moveto(0)
+
+		def selectPage(name: str) -> None:
+			heading.configure(text=name)
+			for title, link in links.items():
+				link.configure(style="Selected.Action.TButton" if title == name else "Section.TButton")
+
+			canvas.itemconfigure(form, window=pages[name])
+			updateScroll()
+			canvas.yview_moveto(0)
+
+		def scrollSettings(event: tk.Event) -> str | None:
+			if canvas.winfo_ismapped() and event.widget is not self.log:
+				if not scroll.winfo_manager():
+					return "break"
+				canvas.yview_scroll(-2 if event.delta > 0 or event.num == 4 else 2, "units")
+				return "break"
+			return None
+
+		canvas.bind("<Configure>", updateScroll)
+		for wheel in ("<MouseWheel>", "<Button-4>", "<Button-5>"):
+			root.bind(wheel, scrollSettings, add="+")
+
+		for title, icon in (("Local model", "◇"), ("Server", "▤"), ("Generation", "✦"), ("Providers", "◎"), ("System", "⚙")):
+			link: ttk.Button = ttk.Button(nav, text=f"{icon}    {title}", width=17, style="Section.TButton", cursor="hand2", command=lambda name=title: selectPage(name))
+			link.pack(fill="x", pady=2)
+			links[title] = link
+			page: tk.Frame = tk.Frame(canvas, bg=WORKSPACE, padx=24, pady=6)
+			page.columnconfigure(1, weight=1)
+			page.bind("<Configure>", updateScroll)
+			pages[title] = page
+
+		def section(parent: tk.Frame, row: int, title: str) -> None:
+			tk.Label(parent, text=title, bg=WORKSPACE, fg="#aebbd3", font=(UI_FONT, 10, "bold")).grid(row=row, column=0, columnspan=3, sticky="w", pady=(18, 8))
+
+		def field(parent: tk.Frame, row: int, title: str, variable: tk.Variable, choices: list | tuple | None = None, readonly: bool = False) -> ttk.Entry:
+			tk.Label(parent, text=title, bg=WORKSPACE, fg="#c8c8d0", anchor="w", justify="left", wraplength=162).grid(row=row, column=0, sticky="w", padx=(0, 18), pady=5)
+			widget: ttk.Entry
+			if choices is None:
+				widget = ttk.Entry(parent, textvariable=variable, style="Settings.TEntry", width=8)
+			else:
+				widget = ttk.Combobox(parent, textvariable=variable, style="Settings.TCombobox", values=choices, state="readonly" if readonly else "normal", width=8)
+				for wheel in ("<MouseWheel>", "<Button-4>", "<Button-5>"):
+					widget.bind(wheel, scrollSettings)
+
+			widget.grid(row=row, column=1, columnspan=2, sticky="ew", pady=5)
+			return widget
+
+		def toggle(parent: tk.Frame, row: int, label: str, variable: tk.BooleanVar) -> None:
+			ttk.Checkbutton(parent, text=label, variable=variable, command=self.saveFromUi, style="Settings.TCheckbutton", cursor="hand2").grid(row=row, column=0, columnspan=3, sticky="w", pady=6)
+
+		style.configure("Settings.TCheckbutton", background=WORKSPACE, padding=4)
+		style.map("Settings.TCheckbutton", background=[("active", WORKSPACE)], foreground=[("active", "#aecaff")])
+		self.repo: tk.StringVar = tk.StringVar(value=self.settings["repo"])
+		self.mmprojFile: tk.StringVar = tk.StringVar(value=self.settings["mmproj_file"] or NO_MMPROJ)
+		self.localRoles: tk.BooleanVar = tk.BooleanVar(value=self.settings["local_roles"])
+		self.loadVision: tk.BooleanVar = tk.BooleanVar(value=self.settings["load_vision"])
+		self.listenModel: tk.StringVar = tk.StringVar(value=self.settings["listen_model"] if self.settings["listen_model"] in voice.LISTEN_MODELS else DEFAULTS["listen_model"])
+		# Image and video generation pickers, keyed by mediagen kind.
+		self.mediaModel: dict[str, tk.StringVar] = {}
+		for kind in mediagen.AUTO:
+			self.mediaModel[kind] = tk.StringVar(value=self.settings[kind + "_model"] if self.settings[kind + "_model"] in mediagen.choices(kind) else mediagen.AUTO[kind])
+		voice.MODEL = self.listenModel.get()
+		self.preset: tk.StringVar = tk.StringVar(value=self.settings["preset"] if self.settings["preset"] in PRESETS else next(iter(PRESETS)))
+		self.ctx: tk.IntVar = tk.IntVar(value=self.settings["ctx"])
+		self.presetArgs: tk.StringVar = tk.StringVar(value=self.settings["preset_args"])
+		self.kvCache: tk.StringVar = tk.StringVar(value=self.settings["kv_cache"])
+		self.port: tk.IntVar = tk.IntVar(value=self.settings["port"])
+		self.threads: tk.IntVar = tk.IntVar(value=self.settings["threads"])
+		self.llamaTag: tk.StringVar = tk.StringVar(value=self.settings["llama_tag"])
+		self.optimizeKeep: tk.IntVar = tk.IntVar(value=self.settings["optimize_keep"])
+		self.temperature: tk.DoubleVar = tk.DoubleVar(value=self.settings["temperature"])
+		self.topP: tk.DoubleVar = tk.DoubleVar(value=self.settings["top_p"])
+		self.topK: tk.IntVar = tk.IntVar(value=self.settings["top_k"])
+		self.minP: tk.DoubleVar = tk.DoubleVar(value=self.settings["min_p"])
+		self.compactAt: tk.IntVar = tk.IntVar(value=self.settings["compact_at"])
+		self.extraArgs: tk.StringVar = tk.StringVar(value=self.settings["extra_args"])
+		self.modelsDir: tk.StringVar = tk.StringVar(value=self.settings["models_dir"])
+		self.systemPrompt: tk.StringVar = tk.StringVar(value=self.settings["system_prompt"])
+		self.autoStart: tk.BooleanVar = tk.BooleanVar(value=self.settings["auto_start"])
+		self.rememberChat: tk.BooleanVar = tk.BooleanVar(value=self.settings["remember_chat"])
+		self.autoUpdate: tk.BooleanVar = tk.BooleanVar(value=self.settings["auto_update"])
+
+		local: tk.Frame = pages["Local model"]
+		section(local, 0, "Model source")
+		self.modelsPath: Path = Path(HERE, "models", "models.json")
+		self.catalog: dict = {}
+		# Image and video entries, kept apart from the chat models and written back with them.
+		self.media: dict = {}
+		self.catalogError: bool = False
+		try:
+			self.modelsPath.parent.mkdir(exist_ok=True)
+			legacyCatalog: Path = Path(HERE, "models.json")
+			if not self.modelsPath.exists() and legacyCatalog.is_file():
+				legacyCatalog.rename(self.modelsPath)
+			if self.modelsPath.exists():
+				data: dict = json.loads(self.modelsPath.read_text(encoding="utf-8"))
+				for repo, item in data.items():
+					if "type" in item:
+						if parseRepo(repo) != (repo, "") or item["type"] not in ("image", "video") or not isinstance(item["name"], str):
+							raise ValueError("Invalid saved image or video model.")
+						self.media[repo] = item
+						continue
+					files: dict = safeFiles(item["files"])
+					if parseRepo(repo) != (repo, "") or item["model"] not in modelChoices(files) or item["vision"] not in [NO_MMPROJ] + [name for name in files if isMmproj(name)]:
+						raise ValueError("Invalid saved model.")
+					self.catalog[repo] = {"model": item["model"], "vision": item["vision"], "files": files}
+			else:
+				for repo, model in MODEL_REPOS.items():
+					self.catalog[repo] = {"model": model, "vision": DEFAULTS["mmproj_file"], "files": {model: 0, DEFAULTS["mmproj_file"]: 0}}
+			# A new list, or one saved before image and video models were listed, gets the built-in ones.
+			if not self.media:
+				self.media = dict(MEDIA_MODELS)
+				writeJson(self.modelsPath, {**self.catalog, **self.media})
+		except (OSError, ValueError, KeyError, TypeError, AttributeError):
+			self.catalogError = True
+			_logs.failure("daedalus", "Model catalog unavailable")
+
+		def selectRepository(event: tk.Event) -> None:
+			item: dict = self.catalog[self.repo.get()]
+			self.showFiles(item["files"])
+			self.modelFile.set(item["model"])
+			self.mmprojFile.set(item["vision"])
+
+		self.repoBox: ttk.Entry = field(local, 1, "Hugging Face repository", self.repo, list(self.catalog))
+		self.repoBox.grid_configure(columnspan=1)
+		self.repoBox.bind("<<ComboboxSelected>>", selectRepository)
+		actions: ttk.Frame = ttk.Frame(local)
+		actions.grid(row=4, column=0, columnspan=3, sticky="w", pady=8)
+		ttk.Button(actions, text="Add model", style="Action.TButton", command=lambda: self.chooseDownload(True)).pack(side="left")
+		ttk.Button(actions, text="Remove from list", style="Action.TButton", command=self.removeModel).pack(side="left", padx=8)
+		ttk.Button(local, text="List files", style="Action.TButton", command=self.listFiles, cursor="hand2").grid(row=1, column=2, padx=(8, 0), sticky="ew")
+		self.modelBox: ttk.Combobox = field(local, 2, "Model file", self.modelFile, [])
+		self.modelBox.grid_configure(columnspan=1)
+		ttk.Button(local, text="Download", style="Action.TButton", command=self.prepareModel).grid(row=2, column=2, padx=(8, 0), sticky="ew")
+		field(local, 3, "Models folder", self.modelsDir).grid_configure(columnspan=1)
+		ttk.Button(local, text="Browse", style="Action.TButton", command=self.browse, cursor="hand2").grid(row=3, column=2, padx=(8, 0), sticky="ew")
+		section(local, 5, "Vision")
+		self.mmprojBox: ttk.Combobox = field(local, 6, "Vision projector", self.mmprojFile, [])
+		toggle(local, 7, "Load vision for image attachments", self.loadVision)
+		section(local, 8, "Performance")
+		presetBox: ttk.Combobox = field(local, 9, "Preset", self.preset, list(PRESETS), True)
+		presetBox.bind("<<ComboboxSelected>>", lambda event: self.applyPreset(self.preset.get()))
+		field(local, 10, "Context length", self.ctx)
+		tk.Label(local, text="0 uses the model maximum. Auto treats this value as a minimum.", bg=WORKSPACE, fg=MUTED, font=(UI_FONT, 9), wraplength=350, justify="left").grid(row=11, column=1, columnspan=2, sticky="w")
+
+		section(local, 12, "Agent turns")
+		toggle(local, 13, "Let the local model take turns as planner, worker and reviewer", self.localRoles)
+		tk.Label(local, text="Only the worker uses tools. Planning and review add two model calls per reply.", bg=WORKSPACE, fg=MUTED, font=(UI_FONT, 9), wraplength=410, justify="left").grid(row=14, column=1, columnspan=2, sticky="w")
+		section(local, 15, "Listen")
+		listenBox: ttk.Combobox = field(local, 16, "Speech model", self.listenModel, [f"{name}  ({size})" for name, (repo, revision, size) in voice.LISTEN_MODELS.items()], True)
+		listenBox.grid_configure(columnspan=1)
+		# The list shows sizes; the variable keeps only the faster-whisper name.
+		listenBox.bind("<<ComboboxSelected>>", lambda event: self.listenModel.set(self.listenModel.get().split()[0]) or self.refreshMediaNotes())
+		ttk.Button(local, text="Download", style="Action.TButton", command=self.downloadListen).grid(row=16, column=2, padx=(8, 0), sticky="ew")
+		self.listenNote: tk.Label = tk.Label(local, bg=WORKSPACE, fg=MUTED, font=(UI_FONT, 9), wraplength=410, justify="left")
+		self.listenNote.grid(row=17, column=1, columnspan=2, sticky="w")
+		self.mediaNote: dict[str, tk.Label] = {}
+		for row, kind in ((18, "image"), (21, "video")):
+			section(local, row, f"{kind.capitalize()} generation")
+			mediaBox: ttk.Combobox = field(local, row + 1, f"{kind.capitalize()} model", self.mediaModel[kind], mediagen.choices(kind), True)
+			mediaBox.grid_configure(columnspan=1)
+			mediaBox.bind("<<ComboboxSelected>>", lambda event: self.refreshMediaNotes())
+			ttk.Button(local, text="Download", style="Action.TButton", command=lambda kind=kind: self.downloadMedia(kind)).grid(row=row + 1, column=2, padx=(8, 0), sticky="ew")
+			self.mediaNote[kind] = tk.Label(local, bg=WORKSPACE, fg=MUTED, font=(UI_FONT, 9), wraplength=410, justify="left")
+			self.mediaNote[kind].grid(row=row + 2, column=1, columnspan=2, sticky="w")
+		self.refreshMediaNotes()
+
+		server: tk.Frame = pages["Server"]
+		section(server, 0, "Runtime")
+		field(server, 1, "llama.cpp release", self.llamaTag)
+		field(server, 2, "Port", self.port)
+		field(server, 3, "CPU threads (0 for auto)", self.threads)
+		field(server, 4, "KV cache", self.kvCache, KV_TYPES)
+		section(server, 5, "Launch arguments")
+		field(server, 6, "Preset arguments", self.presetArgs)
+		field(server, 7, "Extra arguments", self.extraArgs)
+		section(server, 8, "Performance testing")
+		field(server, 9, "Minimum speed (% of peak)", self.optimizeKeep)
+		tools: tk.Frame = tk.Frame(server, bg=WORKSPACE)
+		tools.grid(row=10, column=0, columnspan=3, sticky="w", pady=12)
+		for label, action in (("Benchmark", self.benchmark), ("Optimize", self.optimize), ("Open llama.cpp web UI", lambda: webbrowser.open(localServer.BASE_URL))):
+			ttk.Button(tools, text=label, command=action, style="Action.TButton", cursor="hand2").pack(side="left", padx=(0, 8))
+
+		generation: tk.Frame = pages["Generation"]
+		section(generation, 0, "Conversation")
+		field(generation, 1, "System prompt", self.systemPrompt)
+		field(generation, 2, "Compact at (% of context)", self.compactAt)
+		section(generation, 3, "Sampling")
+		field(generation, 4, "Temperature", self.temperature)
+		field(generation, 5, "Top P", self.topP)
+		field(generation, 6, "Top K", self.topK)
+		field(generation, 7, "Min P", self.minP)
+
+		cloud: tk.Frame = pages["Providers"]
+		section(cloud, 0, "Chat model")
+		provider: tk.StringVar = tk.StringVar()
+
+		def syncProvider(*args: str) -> None:
+			model: str = self.chatModel.get()
+			provider.set(LOCAL_PROVIDER if model == LOCAL_MODEL else model)
+			if self.desktop and self.desktop.target:
+				self.disableDesktop()
+			self.permissionButton.configure(text="Autonomous \u25be" if self.autonomous else "Ask first \u25be")
+
+		def selectProvider(event: tk.Event) -> None:
+			model: str = provider.get()
+			self.chatModel.set(LOCAL_MODEL if model == LOCAL_PROVIDER else model)
+			self.saveFromUi()
+
+		self.chatModel.trace_add("write", syncProvider)
+		syncProvider()
+		self.chatModelBox: ttk.Combobox = field(cloud, 1, "Chat with", provider, [LOCAL_PROVIDER] + cliModels(self.settings["cli_models"]), True)
+		self.chatModelBox.bind("<<ComboboxSelected>>", selectProvider)
+		self.cliStatus: dict[str, ttk.Label] = {}
+		self.cliModelVars: dict[str, tk.StringVar] = {}
+		for index, tool in enumerate(CLI_SHAPES):
+			row: int = 3 + index * 3
+			section(cloud, row, tool.capitalize())
+			self.cliModelVars[tool] = tk.StringVar(value=self.settings["cli_models"].get(tool, "default"))
+			field(cloud, row + 1, "Models", self.cliModelVars[tool])
+			actions: tk.Frame = tk.Frame(cloud, bg=WORKSPACE)
+			actions.grid(row=row + 2, column=0, columnspan=3, sticky="ew", pady=4)
+			self.cliStatus[tool] = ttk.Label(actions, text="Installed" if shutil.which(tool) else "Not installed", background=WORKSPACE, foreground=MUTED, wraplength=220)
+			self.cliStatus[tool].pack(side="left")
+			ttk.Button(actions, text="Test", style="Action.TButton", command=lambda t=tool: self.cliTest(t)).pack(side="right")
+			ttk.Button(actions, text="Sign in", style="Action.TButton", command=lambda t=tool: self.cliAction([t] + CLI_LOGIN[t])).pack(side="right", padx=6)
+			ttk.Button(actions, text="Install", style="Action.TButton", command=lambda t=tool: self.cliAction(CLI_INSTALL[t])).pack(side="right")
+
+		system: tk.Frame = pages["System"]
+		section(system, 0, "Startup and updates")
+		toggle(system, 1, "Start the server when Daedalus opens", self.autoStart)
+		toggle(system, 2, "Update Daedalus automatically", self.autoUpdate)
+		toggle(system, 3, "Reopen last chat on startup", self.rememberChat)
+		section(system, 4, "Chat alignment")
+		self.alignments: dict[str, tk.StringVar] = {}
+		for row, (role, label) in enumerate((("user", "Your messages"), ("assistant", "AI replies")), start=5):
+			value: str = self.settings.get(role + "_alignment", "Left")
+			if value not in ALIGNMENTS:
+				value = "Left"
+			self.alignments[role] = tk.StringVar(value=value)
+			field(system, row, label, self.alignments[role], tuple(ALIGNMENTS), True)
+			self.view.tag_configure(role, justify=ALIGNMENTS[value])
+
+		section(system, 7, "Hardware")
+		self.systemLabel: ttk.Label = ttk.Label(system, text="Detecting...", background=WORKSPACE, foreground=MUTED, wraplength=470)
+		self.systemLabel.grid(row=8, column=0, columnspan=3, sticky="ew")
+		section(system, 9, "Server log")
+		self.log: tk.Text = tk.Text(system, wrap="word", font=(MONO_FONT, 9), width=1, height=14, bg=PANEL, fg=MUTED, insertbackground=TEXT, bd=0, padx=12, pady=10)
+		self.log.grid(row=10, column=0, columnspan=3, sticky="ew")
+		if _logs.warning:
+			self.write(_logs.warning)
+		for errorMessage in coding_tools.ERRORS:
+			_logs.failure("tools", "Plugin registration failed")
+			self.write(errorMessage)
+
+		selectPage("Local model")
+
+	def detect(self) -> None:
+		modelsDir: str = self.modelsDir.get()
+		threading.Thread(target=lambda: self.events.put(("system", detectSystem(modelsDir))), daemon=True).start()
+
+	def showSystem(self, info: dict) -> None:
+		SYSTEM.update(info)
+		self.refreshMediaNotes()
+		lines: list[str] = describeSystem(info)
+		self.systemLabel.config(text=lines[0].removeprefix("System: "))
+		for line in lines:
+			self.write(line)
+		recommended: str = recommendPreset(info)
+		if self.firstRun and recommended in PRESETS:
+			self.applyPreset(recommended)
+		if self.autoStart.get():
+			self.start()
+
+	def refreshMediaNotes(self) -> None:
+		"""Under the Listen, Image and Video pickers: whether the choice is downloaded, and what Auto resolves to on this PC."""
+		voice.MODEL = self.listenModel.get()
+		self.listenNote.config(text=("Downloaded." if voice.installed() and voice.modelReady() else "Not downloaded yet. The mic button offers the download too.") + " Speech models run on the CPU; larger ones are more accurate and slower.")
+		for kind, note in self.mediaNote.items():
+			setting: str = self.mediaModel[kind].get()
+			label: str | None = mediagen.choose(kind, setting, SYSTEM)
+			if setting == mediagen.OFF:
+				text: str = f"The generate_{kind} tool is turned off."
+			elif not SYSTEM:
+				text = "Checking the hardware..."
+			elif label is None:
+				text = f"{kind.capitalize()} generation needs an NVIDIA GPU."
+			else:
+				text = f"Uses {label}. " + ("Downloaded." if mediagen.ready(kind, label) else f"Not downloaded yet; the first {kind} request offers the download.") + f" The local chat model is unloaded while a {kind} is made."
+			note.config(text=text)
+
+	def downloadListen(self) -> None:
+		self.saveFromUi()
+		if voice.installed() and voice.modelReady():
+			self.showChatStatus(f"The {voice.MODEL} speech model is already downloaded.", transient=True)
+			return
+		self.setupVoice()
+		self.refreshMediaNotes()
+
+	def downloadMedia(self, kind: str) -> None:
+		self.saveFromUi()
+		label: str | None = mediagen.choose(kind, self.mediaModel[kind].get(), SYSTEM)
+		if label is None:
+			self.prompt(f"{kind.capitalize()} generation", f"Choose a {kind} model and make sure an NVIDIA GPU is present.")
+			return
+		if mediagen.ready(kind, label):
+			self.showChatStatus(f"{label} is already downloaded.", transient=True)
+			return
+		self.setupMedia(kind, label, lambda completed: self.refreshMediaNotes())
+
+	def browse(self) -> None:
+		paths: list[str] = self.choosePaths(False)
+		if paths:
+			self.modelsDir.set(paths[0])
+
+	def write(self, text: str) -> None:
+		self.log.insert("end", text.rstrip() + "\n")
+		self.log.see("end")
+
+	def showProgress(self, value: tuple) -> None:
+		"""Download progress on both tabs; the Chat tab bar appears only while a file downloads."""
+		done: int = value[0]
+		total: int = value[1]
+		speed: float = value[2]
+		fraction: float = done / total if total else 0.0
+		self.progress["value"] = 1000 * fraction
+		self.chatProgress["value"] = 1000 * fraction
+		if fraction >= 1.0:
+			text: str = f"Downloaded {value[3]}"
+			self.chatProgress.pack_forget()
+		else:
+			text = f"Downloading {value[3]}: {done / 1e9:.2f} / {total / 1e9:.2f} GB ({100 * fraction:.0f}%), {speed / 1e6:.1f} MB/s, {((total - done) / speed if speed > 0 else 0) / 60:.0f} min left"
+			if not self.chatProgress.winfo_ismapped():
+				self.chatProgress.pack(fill="x", pady=(2, 0))
+		self.status.config(text=text)
+		self.showChatStatus(text)
+
+	def updateCatalog(self, catalog: dict) -> None:
+		if self.catalogError:
+			raise ValueError("Check models/models.json before editing the saved list. Its contents have been preserved.")
+		writeJson(self.modelsPath, {**catalog, **self.media})
+		self.catalog = catalog
+		self.repoBox["values"] = list(catalog)
+
+	def removeModel(self) -> None:
+		repo: str = self.repo.get().strip()
+		if repo not in self.catalog:
+			self.prompt("Remove model", "Select a saved repository first.")
+			return
+		if self.prompt("Remove model", f"Remove {repo} from the list? Downloaded files and the active configuration stay in place.", "Remove"):
+			try:
+				self.updateCatalog({key: item for key, item in self.catalog.items() if key != repo})
+			except (OSError, ValueError) as error:
+				self.prompt("Cannot update model list", str(error))
+
+	def prepareModel(self, action: Callable[[], None] | None = None, restart: bool = False) -> None:
+		if self.busy:
+			self.write("Busy, wait for the current task.")
+			return
+
+		self.saveFromUi()
+		files: dict[str, int] | None = None
+		if action is None or missingModel(self.settings):
+			files = self.chooseDownload()
+			if files is None:
+				self.showChatStatus("Model download cancelled.")
+				return
+			self.saveFromUi()
+
+		settings: dict = self.settings.copy()
+		if restart:
+			self.stop()
+
+		def prepare() -> None:
+			ensureModel(settings, self.events, files)
+			if action is None:
+				self.events.put(("status", "Model ready. Press Start to load it."))
+				return
+			if any(self.settings[key] != settings[key] for key in ("repo", "model_file", "models_dir", "mmproj_file", "load_vision")):
+				self.events.put(("status", "Model selection changed. Press Start again."))
+				return
+			action()
+
+		self.runTask(prepare)
+
+	def listFiles(self) -> None:
+		try:
+			repo, preferred = parseRepo(self.repo.get())
+		except ValueError as error:
+			self.prompt("Model repository", str(error))
+			return
+		self.repo.set(repo)
+		self.runTask(lambda: self.events.put(("files", (repo, preferred, repoFiles(repo)))))
+
+	def showFiles(self, files: dict[str, int]) -> None:
+		models: list[str] = modelChoices(files)
+		projectors: list[str] = [name for name in sorted(files) if isMmproj(name)]
+		self.modelBox["values"] = models
+		self.mmprojBox["values"] = [NO_MMPROJ] + projectors
+		if self.modelFile.get() not in models and models:
+			self.modelFile.set(models[0])
+		if self.mmprojFile.get() not in projectors:
+			self.mmprojFile.set(projectors[0] if projectors else NO_MMPROJ)
+		for name in models:
+			self.write(f"{name}  {sum(files.get(p, 0) for p in splitParts(name)) / 1e9:.1f} GB")
+		self.write(f"{len(models)} model files, {len(projectors)} projectors")
+
+	def saveFromUi(self) -> None:
+		try:
+			repo, preferred = parseRepo(self.repo.get())
+			self.repo.set(repo)
+			if preferred:
+				self.modelFile.set(preferred)
+		except ValueError as error:
+			self.repo.set(self.settings["repo"])
+			self.modelFile.set(self.settings["model_file"])
+			self.mmprojFile.set(self.settings["mmproj_file"] or NO_MMPROJ)
+			self.prompt("Previous model restored", str(error))
+
+		mmproj: str = self.mmprojFile.get().strip()
+		remember: bool = self.rememberChat.get()
+		state: str = self.root.state()
+		if self.root.attributes("-fullscreen"):
+			state = "fullscreen"
+		elif state in ("iconic", "withdrawn"):
+			state = self.settings["window_state"]
+		elif not IS_WINDOWS and self.root.attributes("-zoomed"):
+			state = "zoomed"
+
+		self.settings = {
+			"window_state": state,
+			"remember_chat": remember,
+			"autonomous": self.autonomous,
+			"desktop_full": self.settings["desktop_full"] is True,
+			"goal_enabled": self.settings["goal_enabled"] is True,
+			"last_chat": self.current["id"] if remember and self.current and self.current["messages"] else "",
+			"repo": self.repo.get().strip(),
+			"model_file": self.modelFile.get().strip(),
+			"mmproj_file": "" if mmproj == NO_MMPROJ else mmproj,
+			"models_dir": self.modelsDir.get(),
+			"preset": self.preset.get(),
+			"ctx": int(self.ctx.get()),
+			"preset_args": self.presetArgs.get().strip(),
+			"kv_cache": self.kvCache.get().strip(),
+			"port": int(self.port.get()),
+			"threads": int(self.threads.get()),
+			"temperature": float(self.temperature.get()),
+			"top_p": float(self.topP.get()),
+			"top_k": int(self.topK.get()),
+			"min_p": float(self.minP.get()),
+			"optimize_keep": int(self.optimizeKeep.get()),
+			"compact_at": int(self.compactAt.get()),
+			"llama_tag": self.llamaTag.get().strip(),
+			"last_good_llama": self.settings.get("last_good_llama", ""),
+			"extra_args": self.extraArgs.get(),
+			"system_prompt": self.systemPrompt.get(),
+			"auto_start": self.autoStart.get(),
+			"auto_update": self.autoUpdate.get(),
+			"show_thinking": self.showThinking.get(),
+			"chat_model": self.chatModel.get(),
+			"cli_models": {tool: variable.get().strip() for tool, variable in self.cliModelVars.items()},
+			"load_vision": self.loadVision.get(),
+			"local_roles": self.localRoles.get(),
+			"listen_model": self.listenModel.get(),
+			"image_model": self.mediaModel["image"].get(),
+			"video_model": self.mediaModel["video"].get(),
+		}
+		voice.MODEL = self.settings["listen_model"]
+		for role, alignment in self.alignments.items():
+			value: str = alignment.get()
+			self.settings[role + "_alignment"] = value
+			self.view.tag_configure(role, justify=ALIGNMENTS[value])
+		saveSettings(self.settings)
+		setPort(self.settings["port"])
+		self.chatModelBox["values"] = [LOCAL_PROVIDER] + cliModels(self.settings["cli_models"])
+
+	def applyPreset(self, name: str) -> None:
+		"""Fill the preset, its context and its llama-server args; the args stay editable."""
+		self.preset.set(name)
+		self.ctx.set(PRESETS[name][1])
+		self.presetArgs.set(" ".join(PRESETS[name][0]))

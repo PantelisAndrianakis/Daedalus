@@ -1,0 +1,1244 @@
+"""Chat layout, transcript, draft controls and permissions."""
+import re
+import subprocess
+import threading
+import webbrowser
+from collections.abc import Callable
+import tkinter as tk
+from urllib.parse import unquote, urlsplit
+from pathlib import Path
+from tkinter import font, ttk
+
+from PIL import Image, ImageDraw, ImageTk
+from tools import _desktop, _logs, _plugin_turn
+
+from chat.attachments import attachmentPreview
+from chat.conversations import chatTitle
+from chat.providers import cliModels
+from core.config import IS_WINDOWS, LOCAL_MODEL, SETTINGS_PATH, UI_FONT, loadSettings, writeJson
+from core import mediagen, voice
+from core.server import serverReady
+from ui.theme import EDGE, MONO_FONT, MUTED, PANEL, SHELL, TEXT, WORKSPACE, insertMarkdown, roundedPanel
+
+# Windows Tk uses Mod1 for Num Lock and a separate flag for Alt.
+SHORTCUT_MODIFIERS: int = 0x20005 if IS_WINDOWS else 0x2000d
+# A dictation clip stops by itself after this long, so a forgotten mic never records for ever.
+DICTATION_SECONDS: int = 60
+
+class Composer:
+	def modelLabel(self, model: str) -> str:
+		if model == LOCAL_MODEL:
+			process: subprocess.Popen | None = self.proc
+			file: str = process.args[2] if process and process.poll() is None else self.modelFile.get().strip()
+			return re.sub(r"(?i)\.gguf$", "", Path(file).name) or "Local model"
+
+		provider, _, identifier = model.partition(":")
+		if not identifier:
+			return provider.capitalize() + " (default)"
+
+		if provider == "claude" and not identifier.startswith("claude-"):
+			identifier = "claude-" + identifier
+
+		if identifier.startswith(("claude-", "gemini-", "gpt-")):
+			return identifier.replace("-", " ").title().replace("Gpt ", "GPT-")
+		return identifier
+
+	def refreshModelLabel(self, *args: str) -> None:
+		self.modelDisplay.set(self.modelLabel(self.chatModel.get()) + "  ▾")
+
+	def drawAction(self, highlighted: bool) -> None:
+		self.actionHighlighted = highlighted
+		self.sendButton.itemconfigure("action", image=self.actionImages[self.chatBusy or self.pendingSend is not None, highlighted])
+
+	def startDictation(self) -> None:
+		"""First click records the microphone, the second transcribes the clip into the message box."""
+		if self.transcribing:
+			return
+		if self.recorder is not None:
+			self.finishDictation()
+			return
+		if self.downloadBusy:
+			self.showChatStatus("Wait for the running download to finish.", transient=True)
+			return
+		if not voice.installed() or not voice.modelReady():
+			self.setupVoice()
+			return
+
+		recorder: voice.Recorder = voice.Recorder()
+		try:
+			recorder.start()
+		except OSError as error:
+			_logs.record("daedalus", "Dictation could not record", error)
+			self.showChatStatus(f"Cannot record: {error}", transient=True)
+			return
+
+		self.recorder = recorder
+		self.micButton.configure(image=self.micImages[True])
+		self.input.focus_set()
+		self.showChatStatus("Recording. Click the mic again to stop.")
+		self.root.after(DICTATION_SECONDS * 1000, lambda: self.finishDictation() if self.recorder is recorder else None)
+
+	def finishDictation(self) -> None:
+		recorder: voice.Recorder = self.recorder
+		self.recorder = None
+		self.micButton.configure(image=self.micImages[False])
+		try:
+			clip: Path = recorder.stop()
+		except OSError as error:
+			self.showChatStatus(str(error), transient=True)
+			return
+
+		self.transcribing = True
+		self.showChatStatus("Transcribing...")
+
+		def work() -> None:
+			try:
+				self.events.put(("dictation", ("TEXT", voice.transcribe(clip))))
+			except Exception as error:
+				# Any failure, from a missing package to a failed model download, must still release the mic button.
+				_logs.record("daedalus", "Dictation transcription failed", error)
+				self.events.put(("dictation", ("ERROR", f"Transcription failed: {error}")))
+			finally:
+				clip.unlink(missing_ok=True)
+				self.events.put(("dictation", ("DONE", "")))
+
+		threading.Thread(target=work, daemon=True).start()
+
+	def onDictation(self, value: tuple) -> None:
+		kind: str = value[0]
+		text: str = value[1]
+		if kind == "DONE":
+			self.transcribing = False
+		elif kind == "ERROR":
+			self.showChatStatus(text, transient=True)
+		elif not text:
+			self.showChatStatus("No speech recognized.", transient=True)
+		else:
+			before: str = self.input.get("insert-1c") if self.input.compare("insert", ">", "1.0") else ""
+			self.input.insert("insert", (" " if before and not before.isspace() else "") + text)
+			self.input.see("insert")
+			self.showChatStatus("Voice text added. Review it before sending.", transient=True)
+
+	def setupVoice(self) -> None:
+		"""One-time download of faster-whisper and the Listen model chosen in Settings."""
+		size: str = voice.LISTEN_MODELS[voice.MODEL][2]
+		needs: str = f"the {voice.MODEL} speech model ({size})" if voice.installed() else f"the faster-whisper package (about 100 MB) and the {voice.MODEL} speech model ({size})"
+
+		def work(status: Callable[[str], None], progress: Callable[[int, int], None]) -> None:
+			if not voice.installed():
+				voice.install(status)
+			status("Downloading the speech model...")
+			voice.downloadModel(progress)
+
+		self.downloadWindow("Voice input", f"Voice input runs offline on this computer. It needs a one-time download of {needs}.", work, "Voice input is ready. Click the mic to record.")
+
+	def setupMedia(self, kind: str, label: str, finish: Callable[[bool], None] | None = None) -> None:
+		"""One-time download of stable-diffusion.cpp and the image or video model label."""
+		def work(status: Callable[[str], None], progress: Callable[[int, int], None]) -> None:
+			mediagen.install(status, progress)
+			status(f"Downloading {label}...")
+			mediagen.download(kind, label, progress)
+
+		self.downloadWindow(f"{kind.capitalize()} generation", mediagen.describe(kind, label), work, f"{label} is ready.", finish)
+
+	def downloadWindow(self, title: str, text: str, work: Callable, done: str, finish: Callable[[bool], None] | None = None) -> None:
+		"""Offer a one-time download with progress. work(status, progress) runs on a thread and carries on if the window is hidden; finish learns whether it completed."""
+		if self.downloadBusy:
+			self.showChatStatus("Another download is still running.", transient=True)
+			if finish is not None:
+				finish(False)
+			return
+
+		window: tk.Toplevel = self.dialog(title)
+		ttk.Label(window, text=text, wraplength=440, justify="left", foreground=MUTED).pack(anchor="w", padx=22)
+		self.downloadBar: ttk.Progressbar = ttk.Progressbar(window, maximum=1000, length=440)
+		self.downloadBar.pack(fill="x", padx=22, pady=(16, 6))
+		self.downloadStatus: ttk.Label = ttk.Label(window, text="", foreground=MUTED, wraplength=440, justify="left")
+		self.downloadStatus.pack(anchor="w", padx=22)
+		bar: ttk.Frame = ttk.Frame(window)
+		bar.pack(fill="x", padx=22, pady=20)
+		self.downloadStart: ttk.Button = ttk.Button(bar, text="Download", style="Apply.TButton")
+		self.downloadStart.pack(side="right")
+		close: ttk.Button = ttk.Button(bar, text="Cancel", style="Action.TButton", command=window.destroy)
+		close.pack(side="right", padx=8)
+		self.downloadDone = done
+		self.downloadFinish = finish
+
+		def run() -> None:
+			try:
+				work(lambda line: self.events.put(("download", ("STATUS", line))), lambda received, total: self.events.put(("download", ("BYTES", (received, total)))))
+				self.events.put(("download", ("DONE", "")))
+			except Exception as error:
+				_logs.record("daedalus", f"{title} download failed", error)
+				self.events.put(("download", ("ERROR", f"Download failed: {error}")))
+
+		def begin() -> None:
+			self.downloadBusy = True
+			self.downloadStart.state(["disabled"])
+			# The download carries on in the background if the window is hidden.
+			close.configure(text="Hide")
+			self.downloadBar.configure(mode="indeterminate")
+			self.downloadBar.start(12)
+			self.downloadStatus.configure(text="Starting the download...")
+			threading.Thread(target=run, daemon=True).start()
+
+		self.downloadStart.configure(command=begin)
+		self.downloadOpen = window
+		self.showDialog(window, self.downloadStart)
+		self.downloadOpen = None
+		if not self.downloadBusy:
+			self.endDownload(False)
+
+	def endDownload(self, completed: bool) -> None:
+		finish: Callable[[bool], None] | None = self.downloadFinish
+		self.downloadFinish = None
+		if finish is not None:
+			finish(completed)
+
+	def onDownload(self, value: tuple) -> None:
+		kind: str = value[0]
+		window: tk.Toplevel | None = self.downloadOpen
+		if kind == "DONE" or (kind == "ERROR" and window is None):
+			self.downloadBusy = False
+			if window is not None:
+				window.destroy()
+			self.showChatStatus(self.downloadDone if kind == "DONE" else value[1], transient=kind == "DONE")
+			self.endDownload(kind == "DONE")
+			return
+		if window is None:
+			return
+		if kind == "STATUS":
+			self.downloadStatus.configure(text=value[1][:120])
+			return
+
+		# Byte counts or an error end the busy animation.
+		if str(self.downloadBar.cget("mode")) == "indeterminate":
+			self.downloadBar.stop()
+			self.downloadBar.configure(mode="determinate", value=0)
+		if kind == "ERROR":
+			self.downloadBusy = False
+			self.downloadStatus.configure(text=value[1])
+			self.downloadStart.configure(text="Retry")
+			self.downloadStart.state(["!disabled"])
+			return
+
+		received: int = value[1][0]
+		total: int = value[1][1]
+		scale: tuple[float, str] = (1e9, "GB") if total >= 2e9 else (1e6, "MB")
+		self.downloadBar.configure(value=1000 * received / total)
+		self.downloadStatus.configure(text=f"Downloading: {received / scale[0]:.1f} of {total / scale[0]:.1f} {scale[1]} ({100 * received / total:.0f}%)")
+
+	def buildChat(self, tab: ttk.Frame, icon: Image.Image) -> None:
+		panes: ttk.PanedWindow = ttk.PanedWindow(tab, orient="horizontal")
+		panes.pack(fill="both", expand=True, padx=(0, 8), pady=8)
+		self.buildSidebar(tab, panes)
+		surface: tk.Canvas = tk.Canvas(panes, bg=SHELL, highlightthickness=0)
+		panes.add(surface, weight=1)
+		main: tk.Frame = tk.Frame(surface, bg=WORKSPACE)
+		main.place(x=6, y=6, relwidth=1, relheight=1, width=-12, height=-12)
+
+		def drawWorkspace(event: tk.Event) -> None:
+			surface.delete("outline")
+			roundedPanel(surface, 1, 1, event.width - 1, event.height - 1, 15, WORKSPACE, "#202024")
+
+		surface.bind("<Configure>", drawWorkspace)
+		self.showThinking: tk.BooleanVar = tk.BooleanVar(value=self.settings["show_thinking"])
+		viewFrame: tk.Frame = tk.Frame(main, bg=WORKSPACE)
+		self.welcome: tk.Frame = tk.Frame(viewFrame, bg=WORKSPACE)
+		logos: dict[bool, ImageTk.PhotoImage] = {maximized: ImageTk.PhotoImage(icon.resize((size, size), Image.Resampling.LANCZOS)) for maximized, size in ((False, 86), (True, 144))}
+		logo: tk.Label = tk.Label(self.welcome, image=logos[False], bg=WORKSPACE)
+		logo.pack(pady=(0, 18))
+
+		def resizeLogo(event: tk.Event) -> None:
+			maximized: bool = bool(self.root.attributes("-fullscreen")) or (self.root.state() == "zoomed" if IS_WINDOWS else bool(self.root.attributes("-zoomed")))
+			if str(logo.cget("image")) != str(logos[maximized]):
+				logo.configure(image=logos[maximized])
+
+		viewFrame.bind("<Configure>", resizeLogo)
+		tk.Label(self.welcome, text="Welcome back. Where should we pick up?", font=(UI_FONT, 17), bg=WORKSPACE, fg=TEXT).pack()
+		viewFrame.pack(fill="both", expand=True, pady=(14, 0))
+		self.view: tk.Text = tk.Text(viewFrame, wrap="word", font=(UI_FONT, 11), width=1, height=1, bg=WORKSPACE, fg=TEXT, selectbackground="#344764", inactiveselectbackground="#344764", padx=28, pady=8, spacing2=4, borderwidth=0, state="disabled", cursor="arrow")
+		self.transcriptScroll: ttk.Scrollbar = ttk.Scrollbar(viewFrame, command=self.view.yview)
+		self.view.configure(yscrollcommand=self.transcriptScroll.set)
+		self.view.pack(side="left", fill="both", expand=True)
+		self.imageLinks: dict[str, str] = {}
+		# Image name to video path, for the first frames of generated videos.
+		self.videoLinks: dict[str, str] = {}
+		# Saved file behind a generated image or video, for "Open folder".
+		self.fileLinks: dict[str, str] = {}
+
+		self.selectedBodies: set[tk.Text] = set()
+
+		def highlightSelection(event: tk.Event) -> None:
+			selected: set[tk.Text] = set()
+			if self.view.tag_ranges("sel"):
+				for _, name, _ in self.view.dump("sel.first", "sel.last", window=True):
+					body: tk.Text = self.view.nametowidget(name).winfo_children()[0]
+					selected.add(body)
+			for body in self.selectedBodies - selected:
+				if body.winfo_exists():
+					body.tag_remove("transcriptSelection", "1.0", "end")
+			for body in selected - self.selectedBodies:
+				body.tag_add("transcriptSelection", "1.0", "end-1c")
+			self.selectedBodies = selected
+
+		def copySelection(event: tk.Event) -> str:
+			if not self.view.tag_ranges("sel"):
+				return "break"
+
+			# Tk omits embedded windows from Text.get and the default clipboard handler.
+			parts: list[str] = []
+			for kind, value, _ in self.view.dump("sel.first", "sel.last", text=True, window=True):
+				if kind == "window":
+					body: tk.Text = self.view.nametowidget(value).winfo_children()[0]
+					value = body.get("1.0", "end-1c")
+				parts.append(value)
+			if parts:
+				self.view.clipboard_clear()
+				self.view.clipboard_append("".join(parts))
+			return "break"
+
+		self.view.bind("<<Selection>>", highlightSelection)
+		self.view.bind("<<Copy>>", copySelection)
+		self.view.bind("<Button-3>", self.linkMenu)
+
+		def openThumbnail(event: tk.Event) -> str:
+			index: str = self.view.index(f"@{event.x},{event.y}")
+			for _, name, _ in self.view.dump(index, index + "+1c", image=True):
+				if event.num == 3:
+					return self.imageMenu(event, self.imageLinks[name], self.fileLinks.get(name, ""))
+				if name in self.videoLinks:
+					from ui.video import Player
+					Player(self.view.winfo_toplevel(), Path(self.videoLinks[name]))
+				else:
+					self.openImage(self.imageLinks[name])
+			return "break"
+
+		self.view.tag_bind("thumbnail", "<Button-1>", openThumbnail)
+		self.view.tag_bind("thumbnail", "<Button-3>", openThumbnail)
+		self.view.tag_bind("thumbnail", "<Enter>", lambda event: self.view.configure(cursor="hand2"))
+		self.view.tag_bind("thumbnail", "<Leave>", lambda event: self.view.configure(cursor="arrow"))
+		self.view.bind("<Configure>", lambda event: self.resizeBubbles())
+		self.bubbleFont: font.Font = font.Font(font=self.view.cget("font"))
+		self.view.tag_configure("user", justify="left", spacing1=4, spacing3=4)
+		self.view.tag_configure("assistant", lmargin1=10, lmargin2=10)
+		self.view.tag_configure("thinking", foreground="#8a8f98", font=(UI_FONT, 9, "italic"), lmargin1=20, lmargin2=20)
+		self.view.tag_configure("activityRow", foreground="#9bb8de", font=(UI_FONT, 9), spacing1=3, spacing3=5)
+		# The model's update_plan checklist: done steps fade, the step in progress is bold.
+		self.view.tag_configure("planDone", foreground="#7d828b", font=(UI_FONT, 10), lmargin1=20, lmargin2=38, spacing1=2, spacing3=2)
+		self.view.tag_configure("planActive", foreground=TEXT, font=(UI_FONT, 10, "bold"), lmargin1=20, lmargin2=38, spacing1=2, spacing3=2)
+		self.view.tag_configure("planTodo", foreground=TEXT, font=(UI_FONT, 10), lmargin1=20, lmargin2=38, spacing1=2, spacing3=2)
+		self.view.tag_bind("activityRow", "<Enter>", lambda event: self.view.configure(cursor="hand2"))
+		self.view.tag_bind("activityRow", "<Leave>", lambda event: self.view.configure(cursor="arrow"))
+		self.view.tag_bind("activityRow", "<Button-1>", self.toggleActivity)
+		self.view.tag_configure("stats", foreground="#8a8f98", font=(UI_FONT, 8))
+		self.view.tag_configure("code", font=(MONO_FONT, 10), background="#17171d", lmargin1=24, lmargin2=24)
+		self.view.tag_configure("inlinecode", font=(MONO_FONT, 10), background="#282833")
+		self.view.tag_configure("bold", font=(UI_FONT, 11, "bold"))
+		self.view.tag_configure("heading", font=(UI_FONT, 13, "bold"), spacing1=6)
+		# Formatting tags win over the role tags.
+		for tag in ("code", "inlinecode", "bold", "heading", "thinking", "stats"):
+			self.view.tag_raise(tag)
+
+		composer: tk.Canvas = tk.Canvas(main, height=134, bg=WORKSPACE, highlightthickness=0)
+		composer.pack(fill="x", padx=16)
+		context: tk.Frame = tk.Frame(composer, bg="#101014")
+		contextBox: int = composer.create_window(0, 24, window=context, height=26)
+		self.folderButton: tk.Button = tk.Button(context, command=lambda: self.editProject(self.folderProject), bg="#101014", fg=MUTED, disabledforeground=MUTED, activebackground=PANEL, activeforeground=TEXT, font=(UI_FONT, 9), bd=0, highlightthickness=0, anchor="e", padx=3, pady=2)
+		self.folderButton.pack(side="left")
+		self.permissionButton: ttk.Button = ttk.Button(context, text="Ask first ▾", style="Tool.TButton", cursor="hand2", command=self.togglePermissions)
+		self.permissionButton.pack(side="right")
+		self.desktopButton: ttk.Button = ttk.Button(context, text="Desktop: Off", style="Tool.TButton", cursor="hand2", command=self.toggleDesktop)
+		if IS_WINDOWS:
+			self.desktopButton.pack(side="right", padx=5)
+		self.goalButton: ttk.Button = ttk.Button(context, text="Goal: Off", style="Tool.TButton", cursor="hand2", command=self.toggleGoal)
+		self.goalButton.pack(side="right", padx=3)
+		self.chatTitle: tk.Label = tk.Label(context, bg="#101014", fg=MUTED, font=(UI_FONT, 9), anchor="w")
+		self.chatTitle.pack(side="left", padx=16)
+		self.projectArrow: tk.PhotoImage = tk.PhotoImage(width=14, height=6)
+		for row in range(4):
+			self.projectArrow.put(MUTED, to=(6 + row, row + 1, 13 - row, row + 2))
+
+		def pickProject(event: tk.Event) -> str:
+			if self.current["messages"] or self.chatBusy or self.pendingSend:
+				return "break"
+			destinations: list[str] = [*self.projects, ""]
+			choice: int | None = self.popup(self.chatTitle.winfo_rootx(), self.chatTitle.winfo_rooty(), [name or "Ungrouped" for name in destinations], destinations.index(self.draftProject))
+			if choice is not None:
+				row: str = "group:" + destinations[choice]
+				self.chatList.selection_set(row)
+				self.chatList.focus(row)
+				self.chatList.see(row)
+			self.input.focus_set()
+			return "break"
+
+		for trigger in ("<ButtonRelease-1>", "<Return>", "<space>", "<Down>"):
+			self.chatTitle.bind(trigger, pickProject)
+
+		inputFrame: tk.Frame = tk.Frame(composer, bg=PANEL)
+		box: int = composer.create_window(0, 86, window=inputFrame, height=72)
+
+		self.composer: tk.Canvas = composer
+		self.previews: tk.Canvas = tk.Canvas(inputFrame, height=68, width=1, bg=PANEL, highlightthickness=0, xscrollincrement=12)
+		self.previewScroll: ttk.Scrollbar = ttk.Scrollbar(inputFrame, orient="horizontal", command=self.previews.xview)
+		self.previews.configure(xscrollcommand=self.previewScroll.set)
+
+		def layoutComposer(event: tk.Event) -> None:
+			width: int = min(780, event.width - 4)
+			left: int = (event.width - width) // 2
+			right: int = left + width
+			extra: int = event.height - 134
+			composer.itemconfigure(box, height=72 + extra)
+			composer.delete("outline")
+			roundedPanel(composer, left, 2, right, 132 + extra, 30, "#101014", "#24242a")
+			roundedPanel(composer, left + 5, 43, right - 5, 127 + extra, 23, PANEL, "#38383f")
+			for window, y in ((contextBox, 24), (box, 86 + extra / 2)):
+				composer.coords(window, event.width // 2, y)
+				composer.itemconfigure(window, width=max(1, width - 38))
+
+		composer.bind("<Configure>", layoutComposer)
+		self.input: tk.Text = tk.Text(inputFrame, height=2, width=1, wrap="word", font=(UI_FONT, 11), bg=PANEL, fg=TEXT, insertbackground=TEXT, selectbackground="#364963", bd=0, padx=4, pady=5)
+		self.input.pack(fill="both", expand=True)
+		self.input.bind("<Return>", self.onEnter)
+		self.input.bind("<<Paste>>", self.pasteImage)
+		self.input.bind("<<Paste>>", lambda event: self.input.after_idle(lambda: (self.fitComposer(), self.input.see("insert"))), add="+")
+		self.pendingDocuments: list[dict] = []
+		self.readingDrop: bool = False
+		self.input.bind("<Configure>", lambda event: self.layoutAttachments() if self.pendingImages or self.pendingDocuments else self.fitComposer())
+		hint: tk.Label = tk.Label(self.input, text="Ask anything, or attach an image", font=self.input.cget("font"), bg=PANEL, fg=MUTED, bd=0, highlightthickness=0, padx=0, pady=0)
+		hint.place(x=3, y=0)
+		self.inputHint: tk.Label = hint
+		self.suggestion: str = ""
+		self.historyIndex: int | None = None
+		self.historyDraft: str = ""
+
+		def acceptSuggestion(event: tk.Event) -> str | None:
+			if event.state & SHORTCUT_MODIFIERS:
+				return None
+			if event.widget not in (self.input, hint):
+				if event.widget not in (self.chatList, self.view, self.root) or not self.inputHint.winfo_viewable():
+					return None
+				if event.widget is self.chatList and not self.chatList.focus().startswith("chat:"):
+					return None
+				if not self.suggestion or not self.input.compare("end-1c", "==", "1.0"):
+					return None
+			self.input.focus_set()
+			if self.suggestion and self.input.compare("end-1c", "==", "1.0"):
+				self.input.insert("1.0", self.suggestion)
+				return "break"
+			return None
+
+		def preventEmptySelection(event: tk.Event) -> str | None:
+			# Tk selects its trailing newline even when the text widget is empty.
+			if event.widget.compare("end-1c", "==", "1.0"):
+				self.input.focus_set()
+				return "break"
+			return None
+
+		for widget in (self.input, self.view):
+			widget.bind("<Double-Button-1>", preventEmptySelection)
+			widget.bind("<Triple-Button-1>", preventEmptySelection)
+		hint.bind("<Button-1>", acceptSuggestion)
+		self.input.bind("<Tab>", acceptSuggestion)
+		self.input.bind("<Right>", acceptSuggestion)
+		self.root.bind("<Right>", acceptSuggestion, add="+")
+		self.input.bind("<Up>", self.browseHistory)
+		self.input.bind("<Down>", self.browseHistory)
+
+		def updateHint(event: tk.Event) -> None:
+			if self.input.compare("end-1c", "==", "1.0"):
+				hint.place(x=3, y=0)
+			else:
+				hint.place_forget()
+			self.input.edit_modified(False)
+			self.fitComposer()
+
+		self.input.bind("<<Modified>>", updateHint)
+		side: tk.Frame = tk.Frame(inputFrame, bg=PANEL)
+		side.pack(side="bottom", fill="x", before=self.input)
+		self.sendButton: tk.Canvas = tk.Canvas(side, width=30, height=30, bg=PANEL, highlightthickness=0, cursor="hand2", takefocus=True)
+		self.sendButton.pack(side="right")
+		self.actionImages: dict[tuple[bool, bool], ImageTk.PhotoImage] = {}
+		for busy in (False, True):
+			for highlighted in (False, True):
+				button: Image.Image = Image.new("RGBA", (120, 120))
+				draw: ImageDraw.ImageDraw = ImageDraw.Draw(button)
+				draw.ellipse((4, 4, 115, 115), fill="#b7d4ff" if highlighted else TEXT)
+				if busy:
+					draw.rounded_rectangle((40, 40, 79, 79), radius=6, fill=WORKSPACE)
+				else:
+					draw.line([(38, 57), (60, 35), (82, 57)], fill=WORKSPACE, width=8, joint="curve")
+					draw.line((60, 36, 60, 85), fill=WORKSPACE, width=8)
+
+				self.actionImages[busy, highlighted] = ImageTk.PhotoImage(button.resize((30, 30), Image.Resampling.LANCZOS))
+
+		self.actionHighlighted: bool = False
+		self.sendButton.create_image(15, 15, image=self.actionImages[False, False], tags="action")
+		for trigger in ("<Enter>", "<FocusIn>"):
+			self.sendButton.bind(trigger, lambda event: self.drawAction(True))
+		for trigger in ("<Leave>", "<FocusOut>"):
+			self.sendButton.bind(trigger, lambda event: self.drawAction(False))
+		for trigger in ("<Button-1>", "<Return>", "<space>"):
+			self.sendButton.bind(trigger, lambda event: self.stopGenerating() if self.chatBusy or self.pendingSend else self.send())
+		# The second press of a double-click lands here, not on <Button-1>, so it cannot stop the reply it just sent.
+		self.sendButton.bind("<Double-Button-1>", lambda event: "break")
+		ttk.Checkbutton(side, text="Thinking", style="Tool.TCheckbutton", cursor="hand2", variable=self.showThinking, command=self.onToggleThinking).pack(side="right", padx=8)
+		self.retryButton: ttk.Button = ttk.Button(side, text="↻  Regenerate", style="Tool.TButton", cursor="hand2", command=self.regenerate)
+		ttk.Style(side).configure("Attach.Tool.TButton", font=(UI_FONT, 13), padding=(6, 1))
+		attach: ttk.Button = ttk.Button(side, text="+", style="Attach.Tool.TButton", cursor="hand2", command=self.attachImage)
+		attach.pack(side="left")
+		# Voice input records with the platform's own tools and transcribes with the optional faster-whisper package.
+		self.recorder: voice.Recorder | None = None
+		self.transcribing: bool = False
+		self.downloadBusy: bool = False
+		self.downloadOpen: tk.Toplevel | None = None
+		self.downloadFinish: Callable[[bool], None] | None = None
+		self.downloadDone: str = ""
+		if voice.available():
+			self.micImages: dict[bool, ImageTk.PhotoImage] = {}
+			for listening in (False, True):
+				color: str = "#b7d4ff" if listening else TEXT
+				mic: Image.Image = Image.new("RGBA", (120, 120))
+				draw = ImageDraw.Draw(mic)
+				draw.rounded_rectangle((44, 10, 76, 70), radius=16, fill=color)
+				draw.arc((28, 34, 92, 90), start=0, end=180, fill=color, width=8)
+				draw.line((60, 90, 60, 108), fill=color, width=8)
+				draw.line((42, 108, 78, 108), fill=color, width=8)
+				self.micImages[listening] = ImageTk.PhotoImage(mic.resize((18, 18), Image.Resampling.LANCZOS))
+			self.micButton: ttk.Button = ttk.Button(side, image=self.micImages[False], style="Attach.Tool.TButton", cursor="hand2", command=self.startDictation)
+			self.micButton.pack(side="left")
+		tip: tk.Toplevel | None = None
+		timer: str | None = None
+
+		def showTip() -> None:
+			nonlocal tip, timer
+			timer = None
+			if not attach.winfo_viewable() or tip is not None:
+				return
+			tip = tk.Toplevel(attach, bg=EDGE)
+			tip.withdraw()
+			tip.overrideredirect(True)
+			tip.transient(self.root)
+			tk.Label(tip, text="Attach images", bg="#27272e", fg=TEXT, font=(UI_FONT, 9), padx=9, pady=5).pack(padx=1, pady=1)
+			tip.update_idletasks()
+			tip.geometry(f"+{attach.winfo_rootx()}+{attach.winfo_rooty() - tip.winfo_reqheight() - 6}")
+			tip.deiconify()
+
+		def toggleTip(event: tk.Event) -> None:
+			nonlocal timer, tip
+			if timer is not None:
+				attach.after_cancel(timer)
+				timer = None
+			if tip is not None:
+				tip.destroy()
+				tip = None
+			if event.type == tk.EventType.Enter:
+				timer = attach.after(400, showTip)
+
+		for trigger in ("<Enter>", "<Leave>", "<ButtonPress>", "<Unmap>", "<KeyPress>"):
+			attach.bind(trigger, toggleTip)
+		self.modelDisplay: tk.StringVar = tk.StringVar(value=self.modelLabel(self.chatModel.get()) + "  ▾")
+		self.chatModel.trace_add("write", self.refreshModelLabel)
+		self.modelFile.trace_add("write", self.refreshModelLabel)
+		self.modelPicker: ttk.Button = ttk.Button(side, textvariable=self.modelDisplay, style="Model.TButton", cursor="hand2", command=self.pickModel)
+		self.modelPicker.pack(side="right")
+		self.modelPicker.bind("<Down>", lambda event: self.modelPicker.invoke())
+		self.statusTimer: str | None = None
+		self.chatStatus: tk.Label = tk.Label(main, text="", width=1, height=1, bg=WORKSPACE, fg=MUTED, font=(UI_FONT, 9))
+		self.chatStatus.pack(fill="x", padx=12)
+		# Shown only while something downloads.
+		self.chatProgress: ttk.Progressbar = ttk.Progressbar(main, maximum=1000)
+		try:
+			from tkinterdnd2 import TkinterDnD, DND_FILES
+			TkinterDnD.require(self.root)
+			for target in (main, self.view, self.welcome, composer, self.input, hint, self.previews):
+				target.drop_target_register(DND_FILES)
+				target.dnd_bind("<<Drop>>", self.dropFiles)
+				target.dnd_bind("<<DropPosition>>", lambda event: "copy")
+		except (ImportError, RuntimeError, tk.TclError):
+			self.showChatStatus("File drops unavailable. Install the dependencies from tools/requirements.txt.")
+
+	def pickModel(self) -> None:
+		models: list[str] = [LOCAL_MODEL] + cliModels(self.settings["cli_models"])
+		current: str = self.chatModel.get()
+		index: int | None = self.popup(self.modelPicker.winfo_rootx(), self.modelPicker.winfo_rooty(), [self.modelLabel(model) for model in models], models.index(current) if current in models else 0)
+		if index is not None:
+			self.chatModel.set(models[index])
+			self.saveFromUi()
+
+	def onToggleThinking(self) -> None:
+		self.saveFromUi()
+		self.renderConversation()
+
+	def suggestReply(self) -> None:
+		self.suggestion = ""
+		messages: list[dict] = self.current["messages"]
+		if not self.chatBusy:
+			if self.pendingDocuments:
+				self.suggestion = "Summarize the attached files."
+			elif self.pendingImages:
+				self.suggestion = "What stands out in these images?"
+				if len(self.pendingImages) == 1:
+					self.suggestion = "What stands out in this image?"
+			elif messages and messages[-1]["role"] == "assistant":
+				reply: dict = messages[-1]
+				stats: str = reply.get("stats", "").lower()
+				content: str = reply["content"].lower()
+				if "tool limit" in stats or stats == "stopped":
+					self.suggestion = "Check what finished and continue where you left off."
+				elif stats.startswith("error:"):
+					command: str = _plugin_turn.direct(messages[-2]["content"]) if len(messages) > 1 and messages[-2]["role"] == "user" else ""
+					self.suggestion = "/plugin " + command if command.startswith("install ") else "Explain the error and suggest a fix."
+				elif "installed " in content and "plugin" in content:
+					self.suggestion = "/plugins"
+				elif any(action.startswith(("edit_file", "create_file", "apply_patch", "apply_diff", "replace_in_files")) for action in reply.get("actions", [])):
+					self.suggestion = "Review the changes and run the relevant tests."
+				elif "test" in content and "failed" in content:
+					self.suggestion = "Investigate the failing tests and explain the cause."
+				elif "```" in content:
+					self.suggestion = "Show me how to test this code."
+				elif content.strip():
+					self.suggestion = "Show me a concrete example."
+
+		self.inputHint.configure(text=self.suggestion or "Ask anything, or attach an image", cursor="hand2" if self.suggestion else "xterm")
+
+	def refreshWorkingFolder(self) -> None:
+		project: str = self.draftProject or self.chatPath(self.current["id"]).parent.name
+		self.folderProject = project
+		editable: bool = project in self.projects and not self.chatBusy and not self.pendingSend
+		try:
+			folder: str = self.projectFolder(project) or "No folder"
+		except (OSError, ValueError, KeyError, TypeError):
+			folder = "Folder unavailable"
+		if len(folder) > 32:
+			folder = folder[:6] + "\u2026" + folder[-24:]
+		self.folderButton.configure(text=folder, state="normal" if editable else "disabled", cursor="hand2" if editable else "")
+
+	def renderConversation(self) -> None:
+		self.refreshWorkingFolder()
+		self.suggestReply()
+		title: str = self.current["title"] if self.current["messages"] else "Ungrouped"
+		draft: bool = not self.current["messages"]
+		self.chatTitle.config(text=self.draftProject or title, image=self.projectArrow if draft else "", compound="right", cursor="hand2" if draft else "", takefocus=draft)
+		self.view.configure(state="normal")
+		self.view.delete("1.0", "end")
+		self.activityMessages: list[dict] = []
+		self.planMessages: list[dict] = []
+		self.imageLinks.clear()
+		self.videoLinks.clear()
+		self.fileLinks.clear()
+		self.capturePhotos: list[ImageTk.PhotoImage] = []
+		self.thumbnails = {url: self.thumbnails[url] for message in self.current["messages"] for url in message.get("images", []) if url in self.thumbnails}
+		if not self.current["messages"]:
+			self.retryButton.pack_forget()
+			self.transcriptScroll.pack_forget()
+			self.welcome.place(relx=0.5, rely=0.57, anchor="center")
+			self.welcome.lift()
+		else:
+			self.welcome.place_forget()
+			self.retryButton.pack(side="right")
+			self.transcriptScroll.pack(side="right", fill="y", before=self.view)
+		summary: dict | None = self.current.get("summary")
+		for index, message in enumerate(self.current["messages"]):
+			if summary and index == summary["upto"]:
+				self.view.insert("end", "\nThe model sees the messages above only as a summary now (the chat outgrew its context).\n", ("stats",))
+			if index:
+				self.view.insert("end", "\n", ())
+			self.renderMessage(message)
+		self.view.configure(state="disabled")
+		self.view.see("end")
+
+	def resizeBubbles(self, target: tk.Canvas | None = None) -> None:
+		limit: int = max(64, min(780, int((self.view.winfo_width() - 60) * 0.76)))
+		for bubble in [target] if target else self.view.winfo_children():
+			width: int = min(limit, max(44, bubble.naturalWidth))
+			if bubble.winfo_width() != width:
+				bubble.configure(width=width)
+			body: tk.Text = bubble.winfo_children()[0]
+			body.place_configure(width=width - 32)
+			if body.winfo_width() != width - 32:
+				continue
+			height: int = int(body.tk.call(body, "count", "-update", "-ypixels", "1.0", "end"))
+			body.place_configure(height=height)
+			bubble.configure(height=height + 20)
+			bubble.delete("outline")
+			color: str = body.cget("bg")
+			roundedPanel(bubble, 1, 1, width - 1, height + 19, 19, color, color)
+
+	def linkMenu(self, event: tk.Event) -> str | None:
+		view: tk.Text = event.widget
+		index: str = view.index(f"@{event.x},{event.y}")
+		tags: tuple = view.tag_names(index)
+		if "thumbnail" in tags:
+			return None
+		line: str = view.get(index + " linestart", index + " lineend")
+		column: int = len(view.get(index + " linestart", index))
+		target: str = ""
+		for match in re.finditer(r"\[[^\]]+\]\(([^()]+(?:\([^()]*\)[^()]*)*)\)", line):
+			if match.start() <= column < match.end():
+				target = match[1].strip().strip("<>")
+				break
+		if not target and "inlinecode" in tags:
+			start, end = view.tag_prevrange("inlinecode", index + "+1c")
+			target = view.get(start, end)
+		if not target:
+			for match in re.finditer(r"""["']([a-z]:[\\/][^"']+)["']|(?:https?://|file:///|[a-z]:[\\/]|(?<!\w)/)[^\s<>"'`]+""", line, re.I):
+				if match.start() <= column < match.end():
+					target = (match[1] or match[0]).rstrip(".,;:!?]}")
+					while target.endswith(")") and target.count(")") > target.count("("):
+						target = target[:-1]
+					break
+		if not target:
+			# Plain text: offer Copy for a selection, through the <<Copy>> handler that also copies message bubbles.
+			# A bubble's own selection, else the transcript's, which spans bubbles.
+			source: tk.Text = view if view.tag_ranges("sel") else self.view
+			if source.tag_ranges("sel") and self.popup(event.x_root, event.y_root, ["Copy"]) == 0:
+				source.event_generate("<<Copy>>")
+			return "break"
+
+		try:
+			web: bool = target.lower().startswith(("https://", "http://"))
+			if web:
+				if not urlsplit(target).hostname or any(char.isspace() for char in target):
+					return None
+				labels: list[str] = ["Copy", "Open URL"]
+			else:
+				if target.lower().startswith("file:///"):
+					target = unquote(urlsplit(target).path)
+				if re.match(r"^/[a-zA-Z]:/", target):
+					target = target[1:]
+				if target.startswith(("\\", "//")) or "://" in target:
+					return None
+				path: Path = Path(target)
+				if not path.is_absolute():
+					folder: str = self.projectFolder(self.folderProject)
+					if not folder or not (Path(folder) / path).exists():
+						return None
+					path = Path(folder) / path
+				target = str(path)
+				labels = ["Copy", "Open folder"]
+				from tools.media._video import EXTENSIONS
+				if path.suffix.lower() in EXTENSIONS:
+					labels.append("Play video")
+
+			action = self.popup(event.x_root, event.y_root, labels)
+			if action == 0:
+				view.clipboard_clear()
+				view.clipboard_append(target)
+			elif action == 2 and not web:
+				from ui.video import Player
+				Player(view.winfo_toplevel(), path)
+			elif action == 1:
+				if web:
+					if not webbrowser.open(target):
+						raise OSError("No browser available.")
+				elif not path.exists():
+					raise FileNotFoundError(target)
+				elif IS_WINDOWS:
+					subprocess.Popen(["explorer.exe", str(path)] if path.is_dir() else ["explorer.exe", "/select,", str(path)])
+				else:
+					subprocess.Popen(["xdg-open", str(path if path.is_dir() else path.parent)])
+		except (OSError, ValueError, tk.TclError) as error:
+			self.showChatStatus(f"Cannot open link: {error}", transient=True)
+		return "break"
+
+	def renderCapture(self, url: str, video: str = "", file: str = "") -> None:
+		if not isinstance(url, str) or not url.startswith("data:image/png;base64,"):
+			return
+		photo = attachmentPreview(url, bounds=(420, 360))
+		if not photo:
+			self.view.insert("end", "[Screenshot unavailable]\n", ("stats",))
+			return
+		self.capturePhotos.append(photo)
+		name: str = self.view.image_create("end", image=photo, padx=10, pady=8)
+		self.imageLinks[name] = url
+		if video:
+			self.videoLinks[name] = video
+		if file or video:
+			self.fileLinks[name] = file or video
+		self.view.tag_add("thumbnail", name)
+		self.view.tag_add("assistant", name)
+		self.view.insert("end", "\n", ("assistant",))
+
+	def renderMessage(self, message: dict) -> None:
+		if message["role"] == "user":
+			for document in message.get("documents", []):
+				self.view.insert("end", document["name"] + "\n", ("user", "inlinecode"))
+			if message.get("images"):
+				for url in message["images"]:
+					if url not in self.thumbnails:
+						self.thumbnails[url] = attachmentPreview(url)
+					photo = self.thumbnails[url]
+					if photo:
+						name: str = self.view.image_create("end", image=photo, padx=4, pady=5)
+						self.imageLinks[name] = url
+						self.view.tag_add("thumbnail", name)
+						self.view.tag_add("user", name)
+					else:
+						self.view.insert("end", "[Preview unavailable]", ("stats",))
+					self.view.insert("end", " ")
+				self.view.insert("end", "\n")
+			content: str = message["content"]
+			if content:
+				color: str = "#2d2d30"
+				bubble: tk.Canvas = tk.Canvas(self.view, bg=WORKSPACE, highlightthickness=0, bd=0, height=40)
+				body: tk.Text = tk.Text(bubble, font=self.bubbleFont, wrap="word", bg=color, fg=TEXT, selectbackground="#435876", bd=0, highlightthickness=0, padx=0, pady=0, spacing2=3, cursor="xterm", takefocus=False)
+				def selectTranscript(event: tk.Event) -> str:
+					self.view.focus_set()
+					self.view.tag_add("sel", "1.0", "end-1c")
+					return "break"
+
+				def dragOut(event: tk.Event) -> str | None:
+					"""A drag that leaves the bubble selects in the transcript from this message to the pointer, so one selection spans messages."""
+					if 0 <= event.x < body.winfo_width() and 0 <= event.y < body.winfo_height():
+						return None
+					anchor: str = self.view.index(str(bubble))
+					pointer: str = self.view.index(f"@{event.x_root - self.view.winfo_rootx()},{event.y_root - self.view.winfo_rooty()}")
+					body.tag_remove("sel", "1.0", "end")
+					self.view.focus_set()
+					self.view.tag_remove("sel", "1.0", "end")
+					if self.view.compare(pointer, ">", anchor):
+						self.view.tag_add("sel", anchor, pointer)
+					else:
+						self.view.tag_add("sel", pointer, anchor + "+1c")
+					return "break"
+
+				body.bind("<B1-Motion>", dragOut)
+				body.bind("<<SelectAll>>", selectTranscript)
+				body.bind("<Button-3>", self.linkMenu)
+				body.bind("<Control-a>", selectTranscript)
+				for tag in ("bold", "heading", "inlinecode", "code"):
+					body.tag_configure(tag, font=self.view.tag_cget(tag, "font"))
+				body.tag_configure("inlinecode", background=PANEL)
+				body.tag_configure("transcriptSelection", background=self.view.cget("selectbackground"))
+				insertMarkdown(body, content, "body")
+				body.delete("end-2c", "end-1c")
+				body.configure(state="disabled")
+				body.place(x=16, y=10, width=1, height=1)
+				bubble.naturalWidth = max(self.bubbleFont.measure(line) for line in content.split("\n")) + 35
+				body.bind("<Configure>", lambda event: self.resizeBubbles(event.widget.master))
+				for widget in (body, bubble):
+					widget.bind("<MouseWheel>", lambda event: self.view.event_generate("<MouseWheel>", delta=event.delta) or "break")
+					if not IS_WINDOWS:
+						widget.bind("<Button-4>", lambda event: self.view.yview_scroll(-3, "units") or "break")
+						widget.bind("<Button-5>", lambda event: self.view.yview_scroll(3, "units") or "break")
+				self.view.window_create("end", window=bubble)
+				self.view.tag_add("user", "end-2c")
+				self.view.insert("end", "\n", ("user",))
+				self.resizeBubbles(bubble)
+			return
+		live: bool = self.chatBusy and message is self.current["messages"][-1]
+		grouped: bool = live or bool(message.get("actions")) or bool(self.showThinking.get() and message.get("reasoning"))
+		if message.get("plan"):
+			self.showPlan(message)
+		if grouped:
+			self.activityMessages.append(message)
+			self.activityHeader(len(self.activityMessages) - 1, False)
+		insertMarkdown(self.view, message["content"].strip(), "assistant")
+		previousCapture: str = ""
+		for index, url in enumerate(message.get("captures", [])):
+			if url != previousCapture:
+				self.renderCapture(url, message.get("videos", {}).get(str(index), ""), message.get("files", {}).get(str(index), ""))
+				previousCapture = url
+		if message.get("stats") and (not grouped or message["stats"].lower().startswith(("error", "stopped"))):
+			self.view.insert("end", message["stats"] + "\n", ("stats",))
+
+	def showPlan(self, message: dict) -> None:
+		"""Draw the reply's checklist, or redraw it in place when the model advances it. A new one goes above the reply's activity row."""
+		index: int = next((i for i, known in enumerate(self.planMessages) if known is message), -1)
+		position: str = "end"
+		if index >= 0:
+			position = self.view.index(f"plan{index}.first")
+			self.view.delete(position, f"plan{index}.last")
+		else:
+			self.planMessages.append(message)
+			index = len(self.planMessages) - 1
+			row: int = next((i for i, known in enumerate(self.activityMessages) if known is message), -1)
+			if row >= 0 and self.view.tag_ranges(f"row{row}"):
+				position = self.view.index(f"row{row}.first")
+		steps: list[str] = message["plan"]["steps"]
+		current: int = message["plan"]["current"]
+		for number, step in enumerate(steps, 1):
+			mark, style = ("✓", "planDone") if number < current else ("●", "planActive") if number == current else ("○", "planTodo")
+			self.view.insert(position, f"{mark}  {step}\n", (style, f"plan{index}", "assistant"))
+			position = self.view.index(f"plan{index}.last")
+
+	def activityHeader(self, index: int, expanded: bool) -> None:
+		message: dict = self.activityMessages[index]
+		tag: str = f"row{index}"
+		position: str = "end"
+		if self.view.tag_ranges(tag):
+			position = self.view.index(tag + ".first")
+			self.view.delete(position, tag + ".last")
+
+		label: str = "Thinking & activity" if self.showThinking.get() else "Tool activity"
+		count: int = len(message.get("actions", []))
+		parts: list[str] = [label]
+		if count:
+			parts.append(f"{count} event" if count == 1 else f"{count} events")
+		if self.chatBusy and message is self.current["messages"][-1]:
+			parts.append("Working...")
+		else:
+			duration = re.search(r"(\d+(?:\.\d+)? s)$", message.get("stats", ""))
+			if duration:
+				parts.append(duration[1])
+		arrow: str = "\u25be" if expanded else "\u25b8"
+		self.view.insert(position, arrow + "  " + "  \u00b7  ".join(parts) + "\n", ("activityRow", tag))
+
+	def toggleActivity(self, event: tk.Event) -> str:
+		for tag in self.view.tag_names(f"@{event.x},{event.y}"):
+			if not tag.startswith("row"):
+				continue
+			index: int = int(tag[3:])
+			message: dict = self.activityMessages[index]
+			details: str = f"details{index}"
+			expanded: bool = bool(self.view.tag_ranges(details))
+			self.view.configure(state="normal")
+			if expanded:
+				self.view.delete(details + ".first", details + ".last")
+			else:
+				text: str = "\n".join(message.get("actions", []))
+				if self.showThinking.get() and message.get("reasoning"):
+					text = message["reasoning"].strip() + "\n" + text
+				stats: str = message.get("stats", "")
+				if stats and not stats.lower().startswith(("error", "stopped")):
+					text = text.rstrip() + "\n" + stats
+				tags: tuple = ("thinking", details) if text.strip() else ("thinking", details, "waitingActivity")
+				self.view.insert(tag + ".last", (text.rstrip() or "Waiting for activity...") + "\n", tags)
+			self.activityHeader(index, not expanded)
+			self.view.configure(state="disabled")
+			break
+		return "break"
+
+	def updateActivity(self, reply: dict, kind: str, text: str) -> None:
+		index: int = len(self.activityMessages) - 1
+		if index < 0 or self.activityMessages[index] is not reply:
+			return
+		details: str = f"details{index}"
+		expanded: bool = bool(self.view.tag_ranges(details))
+		if kind == "reasoning" and (not expanded or not self.showThinking.get()):
+			return
+		atBottom: bool = self.view.yview()[1] >= 0.999
+		self.view.configure(state="normal")
+		if expanded:
+			start: str = details + ".first"
+			end: str = details + ".last"
+			if "waitingActivity" in self.view.tag_names(start):
+				self.view.delete(start, end)
+				self.view.insert(f"row{index}.last", "\n", ("thinking", details))
+			if kind == "activity" and self.view.compare(start, "!=", end + "-1c"):
+				text = "\n" + text
+			self.view.insert(end + "-1c", text, ("thinking", details))
+		if kind == "activity":
+			self.activityHeader(index, expanded)
+		self.view.configure(state="disabled")
+		if atBottom:
+			self.view.yview_moveto(1.0)
+
+	def appendLive(self, text: str, tags: tuple) -> None:
+		# Follow new text only when the reader is already at the bottom, so scrolling up to read stays put.
+		atBottom: bool = self.view.yview()[1] >= 0.999
+		self.view.configure(state="normal")
+		self.view.insert("end", text, tags)
+		self.view.configure(state="disabled")
+		if atBottom:
+			self.view.yview_moveto(1.0)
+
+	def browseHistory(self, event: tk.Event) -> str | None:
+		if event.state & SHORTCUT_MODIFIERS or self.input.tag_ranges("sel") or self.pendingSend:
+			return None
+		older: bool = event.keysym == "Up"
+		if older:
+			if self.input.compare("insert display linestart", ">", "1.0"):
+				return None
+		elif self.historyIndex is None or self.input.compare("insert display lineend", "<", "end-1c"):
+			return None
+
+		messages: list[dict] = self.current["messages"]
+		index: int = len(messages) if self.historyIndex is None else self.historyIndex
+		step: int = -1 if older else 1
+		index += step
+		while 0 <= index < len(messages):
+			message: dict = messages[index]
+			if message["role"] == "user" and message["content"]:
+				break
+			index += step
+		if index < 0:
+			return "break"
+
+		if self.historyIndex is None:
+			self.historyDraft = self.input.get("1.0", "end-1c")
+		self.historyIndex = index if index < len(messages) else None
+		text: str = self.historyDraft if self.historyIndex is None else messages[index]["content"]
+		self.input.replace("1.0", "end-1c", text)
+		self.input.mark_set("insert", "end-1c")
+		self.input.see("insert")
+		return "break"
+
+	def onEnter(self, event: tk.Event) -> str | None:
+		if event.state & 0x0001:  # Shift held: normal new line
+			return None
+		self.send()
+		return "break"
+
+	def toggleGoal(self) -> None:
+		if self.goal:
+			if self.goal.paused.is_set():
+				self.goal.paused.clear()
+				self.goalButton.configure(text="Pause goal")
+				self.showChatStatus("Goal resumed.")
+			else:
+				self.goal.paused.set()
+				self.goalButton.configure(text="Resume goal")
+				self.showChatStatus("Pausing before the next action.")
+			return
+
+		if self.chatBusy or self.pendingSend or not self.current:
+			return
+
+		saved: dict | None = self.current.get("goal")
+		if self.goalArmed:
+			self.goalArmed = False
+			self.storeControl("goal_enabled", False)
+			self.goalButton.configure(text="Goal: Saved" if saved else "Goal: Off")
+			return
+
+		if saved:
+			choice: int | None = self.popup(self.goalButton.winfo_rootx(), self.goalButton.winfo_rooty(), ["Resume saved goal", "Start a new goal"])
+			if choice is None:
+				return
+			if choice == 0:
+				if not self.modelReady():
+					return
+				skipReview: bool = self.autonomous and _desktop.fullAccess(self.desktop, self.current["id"])
+				if not skipReview and not self.prompt("Resume goal", f"{saved['objective'][:420]}\n\n{saved.get('note', '')[:400]}\n\nResume using the permissions shown in the composer.", "Resume"):
+					return
+				self.current["messages"].append({"role": "user", "content": "Resume the saved goal. Recheck current state before acting.\n" + saved["objective"]})
+				self.generate(saved)
+				return
+
+		self.goalArmed = True
+		self.storeControl("goal_enabled", True)
+		self.goalButton.configure(text="Goal: On")
+		self.showChatStatus("Goal Mode stays on. Pause or stop at any time.")
+		self.input.focus_set()
+
+	def sendDraft(self) -> tuple:
+		return (self.current["id"], self.input.get("1.0", "end-1c"), tuple(self.pendingImages), tuple(self.pendingDocuments), self.chatModel.get(), self.modelFile.get(), self.goalArmed, self.autonomous, self.desktop)
+
+	def send(self) -> None:
+		text: str = self.input.get("1.0", "end").strip()
+		if self.chatBusy or self.pendingSend or self.readingDrop or (not text and not self.pendingImages and not self.pendingDocuments):
+			return
+		if not _plugin_turn.direct(text) and self.chatModel.get() == LOCAL_MODEL:
+			if not serverReady():
+				draft: tuple = self.sendDraft()
+				self.showChatStatus("Model loading... Your message will send automatically.")
+				if not self.busy:
+					self.start()
+					if not self.busy and not serverReady():
+						if self.chatStatus.cget("text").startswith("Model loading"):
+							self.showChatStatus("Model did not start. Check Settings for details.")
+						return
+				self.pendingSend = draft
+				self.drawAction(self.actionHighlighted)
+				return
+		self.submitDraft(text)
+
+	def submitDraft(self, text: str) -> None:
+		if self.goalArmed:
+			if not text:
+				self.showChatStatus("Describe the goal before sending.")
+				return
+
+		if self.draftProject:
+			self.projects[self.draftProject].append(self.current["id"])
+			self.draftProject = ""
+
+		message: dict = {"role": "user", "content": text}
+		if self.pendingDocuments:
+			message["documents"] = self.pendingDocuments
+			self.pendingDocuments = []
+		if self.pendingImages:
+			message["images"] = self.pendingImages
+			self.pendingImages = []
+		if "images" in message or "documents" in message:
+			self.previews.delete("all")
+			for card in self.previews.winfo_children():
+				card.destroy()
+			self.layoutAttachments()
+		self.current["messages"].append(message)
+		if self.current["title"] == "New chat":
+			title: str = message["documents"][0]["name"] if not text and message.get("documents") else text
+			self.current["title"] = chatTitle(title)
+		if self.current not in self.conversations:
+			self.conversations.insert(0, self.current)
+		self.historyIndex = None
+		self.historyDraft = ""
+		self.input.delete("1.0", "end")
+		self.generate()
+
+	def regenerate(self) -> None:
+		messages: list[dict] = self.current["messages"]
+		if self.chatBusy or self.pendingSend or not messages:
+			return
+		request: dict = messages[-2] if len(messages) > 1 and messages[-1]["role"] == "assistant" else messages[-1]
+		if not _plugin_turn.direct(request["content"]) and not self.modelReady():
+			return
+		if self.current["messages"][-1]["role"] == "assistant":
+			self.current["messages"].pop()
+		if self.current["messages"]:
+			self.generate()
+
+	def modelReady(self) -> bool:
+		if self.chatModel.get() != LOCAL_MODEL or serverReady():
+			return True
+		self.showChatStatus("The model is not running. Press Start in Settings (or wait for it to finish loading).")
+		return False
+
+	def storeControl(self, key: str, enabled: bool) -> None:
+		self.settings[key] = enabled
+		try:
+			writeJson(Path(SETTINGS_PATH), {**loadSettings(), key: enabled})
+		except OSError as error:
+			self.prompt("Could not save permissions", f"The change applies to this session only. {error}")
+
+	def restoreControls(self) -> None:
+		if self.historyIndex is not None:
+			self.input.replace("1.0", "end-1c", self.historyDraft)
+			self.historyIndex = None
+		self.restoreGoalMode()
+		if self.desktop:
+			if self.desktop.revoked.is_set():
+				self.storeControl("desktop_full", False)
+				self.disableDesktop()
+				return
+			if self.desktop.target:
+				self.disableDesktop()
+			else:
+				self.desktop.session = self.current["id"]
+				return
+		if self.settings["desktop_full"] is True and IS_WINDOWS and _desktop.win32gui is not None:
+			self.enableDesktop("")
+
+	def restoreGoalMode(self) -> None:
+		saved: bool = bool(self.current.get("goal"))
+		self.goalArmed = not saved and self.settings["goal_enabled"] is True
+		label: str = "Goal: On" if self.goalArmed else "Goal: Off"
+		self.goalButton.configure(text="Goal: Saved" if saved else label)
+
+	def disableDesktop(self) -> None:
+		if self.desktop:
+			_logs.record("desktop", "Access revoked")
+			self.desktop.revoked.set()
+			self.desktop.thread.join(timeout=0.2)
+			self.desktop = None
+		self.desktopButton.configure(text="Desktop: Off")
+
+	def toggleDesktop(self) -> None:
+		if self.desktop:
+			self.disableDesktop()
+			self.storeControl("desktop_full", False)
+			if self.chatBusy:
+				self.stopGenerating()
+				if self.reviewWindow:
+					self.reviewWindow.destroy()
+					self.reviewWindow = None
+			return
+
+		if self.chatBusy or not self.current:
+			self.showChatStatus("Enable Desktop Control before sending your request.")
+			return
+		if not IS_WINDOWS or _desktop.win32gui is None:
+			self.prompt("Desktop Control", "Windows and the desktop packages in tools/requirements.txt are required.")
+			return
+
+		options: list[str] = ["One window", "Full control"]
+		x: int = self.desktopButton.winfo_rootx()
+		y: int = self.desktopButton.winfo_rooty()
+		scope: int | None = self.popup(x, y, options)
+		if scope is None:
+			return
+
+		target: str = ""
+		description: str = "Allow this chat to inspect and operate all external application windows, including windows opened later, without asking for each step? It can type, click, use shortcuts and change data."
+		if scope == 0:
+			windows: dict[str, str] = _desktop.windows()
+			if not windows:
+				self.prompt("Desktop Control", "Open a separate application window first.")
+				return
+			index: int | None = self.popup(x, y, [f"{title[:64]} ({key})" for key, title in windows.items()])
+			if index is None:
+				return
+			target = list(windows)[index]
+			description = f"Allow this chat to inspect and operate {windows[target]} ({target})? Ask first and Autonomous still apply."
+
+		description += "\n\nWindow titles, accessible text and results go to the selected model. Desktop screenshots require confirmation unless both Full control and Autonomous are enabled. Press Ctrl+Alt+F12 or click the Desktop button to revoke access. "
+		if target:
+			description += "Switching chats or models revokes this window grant."
+		else:
+			description += "Full control persists across chats, providers and restarts. With Autonomous enabled, tools can delete files, install and run plugins, capture screenshots and share data without further confirmation."
+		if not self.prompt("Desktop Control", description, "Enable"):
+			return
+
+		self.enableDesktop(target)
+		if self.desktop:
+			self.storeControl("desktop_full", not target)
+
+	def enableDesktop(self, target: str) -> None:
+		def emergency(grant: _desktop.Grant) -> None:
+			if self.desktop is grant:
+				self.stopEvent.set()
+				self.events.put(("desktop_stop", grant))
+
+		try:
+			self.desktop = _desktop.Grant(self.current["id"], target, emergency)
+		except ValueError as error:
+			self.prompt("Desktop Control", str(error))
+			return
+		_logs.record("desktop", "One window enabled" if target else "Full control enabled")
+		self.desktopButton.configure(text="Desktop: One window" if target else "Desktop: Full control")
+
+	def togglePermissions(self) -> None:
+		if self.chatBusy:
+			return
+
+		if self.autonomous:
+			self.autonomous = False
+		else:
+			model: str = self.chatModel.get()
+			disclosure: str = "" if model == LOCAL_MODEL else "\n\nThis provider can use its own tools and Daedalus tools. File contents, search results and command output can be sent to the cloud without further approval."
+			self.autonomous = self.prompt("Autonomous tools", f"Allow {model} and other selected providers to read and change files and run commands without asking?{disclosure}\n\nCommands run as you and can access other folders, credentials and the network. With Desktop Full control, all tool confirmations are skipped, including file deletion, plugin installation and MCP calls. Shell commands and native tools can act independently. This applies across chats, providers and restarts until you select Ask first. Cloud providers can receive your data.", "Enable") is not None
+
+		self.storeControl("autonomous", self.autonomous)
+		self.permissionButton.configure(text="Autonomous ▾" if self.autonomous else "Ask first ▾")
+
+	def showChatStatus(self, text: str, transient: bool = False) -> None:
+		if self.statusTimer is not None:
+			self.root.after_cancel(self.statusTimer)
+			self.statusTimer = None
+
+		# Full tool output stays in the transcript.
+		line: str = text.partition("\n")[0].rstrip()
+		if len(line) > 100:
+			line = line[:99] + "\u2026"
+		self.chatStatus.config(text=line, fg=MUTED)
+		if not transient:
+			return
+
+		def fade(step: int = 1) -> None:
+			if step == 20:
+				self.statusTimer = None
+				self.chatStatus.config(text="", fg=MUTED)
+				return
+
+			channels: list[str] = []
+			for index in (1, 3, 5):
+				start: int = int(MUTED[index:index + 2], 16)
+				end: int = int(WORKSPACE[index:index + 2], 16)
+				channels.append(f"{round(start + (end - start) * step / 20):02x}")
+
+			self.chatStatus.config(fg="#" + "".join(channels))
+			self.statusTimer = self.root.after(30, fade, step + 1)
+
+		self.statusTimer = self.root.after(5000, fade)

@@ -1,0 +1,22 @@
+# Model Context Protocol servers
+
+In your home directory, create `.daedalus/mcp.json` outside the application and working directories. Keep the file and server programs writable only by trusted administrators or the account owner. Approving a server starts its program with your account permissions. Review changes to the configuration, executable and scripts before approving calls.
+
+Use an absolute executable path and a list of fixed arguments. Replace the example paths with paths to your installed server.
+
+```json
+{
+	"mcpServers": {
+		"local": {
+			"command": "C:/Python310/python.exe",
+			"args": ["C:/TrustedTools/server.py"]
+		}
+	}
+}
+```
+
+On Linux, use paths such as `/usr/bin/python3` and `/opt/trusted/server.py`. The server runs in the configuration directory and inherits only executable search, home, system root and temporary directory variables. It must speak newline-delimited JSON-RPC on standard input and output. Use standard error for logs.
+
+Call `mcp_list` without arguments for server names. Pass `server` to inspect tools and `cursor` to request another page. For `mcp_call`, pass `server`, `tool` and a JSON object encoded as an `arguments` string. Each request starts a fresh server process with a 30-second timeout. Stop ends that process. A server can perform persistent actions and launch its own processes. Stopping a request does not undo those actions.
+
+Responses have a 1 MiB line limit and a 12,000-character display limit. The client supports tools over standard input and output only. It does not provide sampling, roots or elicitation.

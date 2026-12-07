@@ -1,0 +1,72 @@
+# Daedalus
+
+Daedalus is a **coding agent harness** for Windows and Linux. Run GGUF models locally with llama.cpp, or use Claude, Codex and Gemini through their command-line tools. The agent inspects projects, edits files, runs tests and manages Git history. You approve each action or let it work on its own.
+
+![Daedalus chat with the Plugins sidebar entry, model picker and Goal and Desktop controls](media/screenshot.png)
+
+## Start
+
+Run `Start Daedalus.bat` on Windows or `bash "Start Daedalus.sh"` on Linux. The first start installs Python, the Python packages and the Chromium used for browser testing, which takes a few minutes. Later starts skip this until `tools/requirements.txt` changes. Choose **Install** in the sidebar to add Start menu and desktop shortcuts.
+
+The local server targets NVIDIA GPUs. Git, Blender, ffmpeg and the provider command-line tools are only needed for their own features.
+
+## Choose a model
+
+- **Local** - Enter a Hugging Face repository, choose **List files**, pick a GGUF model and an optional vision projector, then **Download**. Change it later under **Settings > Local model**, where **Add model** also accepts a direct GGUF link.
+- **Cloud** - Cancel the local download and open **Settings > Providers** to install, sign in and test a provider. Pick its model in the chat composer.
+
+With **Settings > Local model > Agent turns** on (the default), the local model plans, works and reviews each reply in turn. Turn it off for direct streaming.
+
+## Work with a project
+
+Choose **New project** to group chats, and drag chats between projects. Give the agent an absolute path to work on files:
+
+> Inspect C:\Work\Example, find the test command and explain what it runs before changing anything.
+
+- **Ask first** (default) - you approve each tool request.
+- **Autonomous** - actions run without approval, including shell commands with your account permissions.
+- **Goal Mode** - keeps working across turns until the task is verified, blocked or stopped.
+- **Desktop Control** (Windows) - lets the agent use one window or the whole desktop. A brown edge shows while it does, and **Ctrl+Alt+F12** revokes access. With Full control and Autonomous both on, nothing asks for confirmation.
+
+These choices persist across chats and restarts. Cloud providers receive the file contents and tool results they work with.
+
+Drop images, text PDFs, DOCX or UTF-8 files onto the chat to attach them. For large documents, give a path and ask for specific pages instead.
+
+More in the [tools guide](tools/README.md), the [coding and recovery guide](tools/coding/README.md), the [Blender guide](tools/blender/README.md) and [MCP setup](tools/MCP.md).
+
+## Images, video and speech
+
+`generate_image` and `generate_video` run [stable-diffusion.cpp](https://github.com/leejet/stable-diffusion.cpp) on an NVIDIA GPU. The first request offers to download it (about 1 GB) and the model chosen under **Settings > Local model**:
+
+- **Image** - MOSS-Image uncensored (about 16 GB, the default with a 12 GB GPU) or FLUX.2 klein 4B (about 9 GB).
+- **Video** - MiniMax H3 uncensored with sound (about 32 GB, the default with a 20 GB GPU and 40 GB of RAM) or Wan 2.2 TI2V 5B (about 11 GB). The MiniMax H3 Community License does not cover the European Union, the United Kingdom, South Korea or the United States.
+
+A video can start from an image. The chat model is unloaded while media is made. Results are saved in `generated/`; select a video's first frame to play it. `convert_file` changes image, video and audio formats, the last two with ffmpeg. The microphone button installs faster-whisper and a 145 MB speech model on first use.
+
+![Daedalus waxing feathers at his workbench by candlelight, among gears and sketches, drawn by generate_image with MOSS-Image uncensored](media/daedalus-workshop.jpg)
+
+*Drawn by `generate_image` with MOSS-Image uncensored, 1024x768 in about a minute on an RTX 3090 Ti.*
+
+[![Daedalus flying on feathered wings over the Aegean islands at sunrise, a video made by generate_video with MiniMax H3 uncensored](media/daedalus-flying.webp)](media/daedalus-flying.mp4)
+
+*Filmed by `generate_video` with MiniMax H3 uncensored, 5 seconds at 864x480 with sound in about five minutes on an RTX 3090 Ti. Select it for the MP4 with sound.*
+
+## Custom tools
+
+When no tool fits a repeatable job, Daedalus can write one with `create_tool`. You review the code first. The tool is saved in `tools/custom`, loads at once and is kept across updates. Delete its file to remove it.
+
+## Plugins
+
+Open **Plugins** in the sidebar, or send:
+
+```text
+Install https://github.com/PantelisAndrianakis/BOFAD
+```
+
+Daedalus installs a pinned copy of a public GitHub repository with a Daedalus, Claude, Codex, Cursor or Kimi plugin manifest and never runs its installer. It reads skills, commands, agents, Bash hooks for eight lifecycle events and Daedalus tools. Hooks and tools are enabled on install; revoke them, update, roll back or uninstall in **Plugins**. Plugin processes are not sandboxed.
+
+Use `/plugin search <words>` to find components and `/<plugin>:<component>` to run one.
+
+## Local data
+
+Chats, attachments and project memory live in `projects/`, settings in `settings.json`, indexes and edit snapshots in `~/.daedalus/` and logs, kept for seven days, in `logs/`. Keep personal data out of public copies.

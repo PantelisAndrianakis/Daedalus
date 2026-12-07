@@ -1,0 +1,341 @@
+"""Assemble the main window and coordinate the Tk event loop."""
+import ctypes
+import os
+import queue
+import subprocess
+import sys
+import threading
+import time
+import tkinter as tk
+from collections.abc import Callable
+from pathlib import Path
+from tkinter import ttk
+
+from PIL import Image, ImageTk
+from tools import _desktop, _logs, _plugin_exec, _plugins
+from tools._goal import Goal
+from tools.agents._team import Team
+
+from chat.attachments import AttachmentControls
+from chat.conversations import ConversationStore, chatTitle, loadConversations
+from chat.generation import ChatGeneration
+from chat.memory import PRIVATE_RE, ProjectMemory
+from chat.providers import ProviderControls
+from ui.glow import Glow
+from core.config import AUTO_PRESET, EventQueue, HERE, IS_WINDOWS, SETTINGS_PATH, UI_FONT, loadSettings
+from core.server import ServerControls, serverReady, setPort
+from core.updater import checkForUpdate
+from ui.composer import Composer
+from ui.dialogs import Dialogs
+from ui.settings import SettingsPanel
+from ui.sidebar import Sidebar
+from ui.theme import EDGE, MUTED, PANEL, SHELL, TEXT, Theme
+
+class Launcher(Theme, Dialogs, Sidebar, Composer, SettingsPanel, ConversationStore, ProjectMemory, AttachmentControls, ProviderControls, ChatGeneration, ServerControls):
+	def __init__(self, root: tk.Tk) -> None:
+		self.root: tk.Tk = root
+		self.plugins = _plugins.Manager(Path(HERE, "plugins"))
+		self.firstRun: bool = not os.path.exists(SETTINGS_PATH)
+		self.settings: dict = loadSettings()
+		setPort(self.settings["port"])
+		self.events: EventQueue = queue.Queue()
+		for folder in (self.plugins.root, Path(HERE, "llama.cpp"), Path(HERE, "backup"), Path(HERE, self.settings["models_dir"])):
+			try:
+				folder.mkdir(parents=True, exist_ok=True)
+			except OSError as error:
+				_logs.failure("daedalus", "Cannot create startup folder", error)
+				self.events.put(("log", f"Cannot create {folder}: {error}"))
+
+		self.proc: subprocess.Popen | None = None
+		# True while generate_image or generate_video has llama-server stopped on purpose.
+		self.serverPaused: bool = False
+		self.busy: bool = False
+		self.projects: dict[str, list[str]] = {}
+		self.notes: dict[str, str] = {}
+		self.preferences: dict[str, str] = {}
+		self.memoryBusy: bool = False
+		self.draftProject: str = ""
+		self.dragRow: str = ""
+		self.dropRow: str = ""
+		self.unread: set[str] = set()
+		self.current: dict | None = None
+		self.pendingImages: list[str] = []
+		self.pendingSend: tuple | None = None
+		self.thumbnails: dict[str, ImageTk.PhotoImage | None] = {}
+		self.stopEvent: threading.Event = threading.Event()
+		self.goal: Goal | None = None
+		self.goalArmed: bool = False
+		self.chatBusy: bool = False
+		self.desktop: _desktop.Grant | None = None
+		self.team: Team | None = None
+		self.autonomous: bool = self.settings["autonomous"] is True
+		self.closing: bool = False
+		self.reviewWindow: tk.Toplevel | None = None
+		self.cliProc: subprocess.Popen | None = None
+		# Context the running server loaded; compaction is off while it is 0.
+		self.contextSize: int = 0
+
+		root.title("Daedalus")
+		with Image.open(os.path.join(HERE, "media", "daedalus.png")) as source:
+			icon: Image.Image = source.convert("RGBA")
+		root.iconphoto(True, *(ImageTk.PhotoImage(icon.resize((size, size), Image.Resampling.LANCZOS)) for size in (16, 32, 48, 256)))
+		# A brown edge on every monitor while a reply is using the desktop tools; see pump. Made after iconphoto so it never carries the Tk feather icon.
+		self.glow: Glow | None = None
+		if IS_WINDOWS:
+			# Made once the window is up: Glow's update_idletasks would otherwise map the unbuilt root as a white 200x200 square.
+			root.after_idle(lambda: setattr(self, "glow", Glow(root)))
+		if IS_WINDOWS:
+			def darkCaption(event: tk.Event) -> None:
+				if not isinstance(event.widget, (tk.Tk, tk.Toplevel)):
+					return
+
+				# Tk wraps the client window in a native frame that owns the caption.
+				frameHandle: ctypes.c_void_p = ctypes.c_void_p(ctypes.windll.user32.GetParent(event.widget.winfo_id()))
+				darkMode: ctypes.c_int = ctypes.c_int(1)
+				captionColor: ctypes.c_int = ctypes.c_int(0x151212)
+				setAttribute: Callable = ctypes.windll.dwmapi.DwmSetWindowAttribute
+				if setAttribute(frameHandle, 20, ctypes.byref(darkMode), ctypes.sizeof(darkMode)) != 0:
+					setAttribute(frameHandle, 19, ctypes.byref(darkMode), ctypes.sizeof(darkMode))
+
+				setAttribute(frameHandle, 35, ctypes.byref(captionColor), ctypes.sizeof(captionColor))
+
+			root.bind("<Map>", darkCaption, add="+")
+			root.bind_class("Toplevel", "<Map>", darkCaption, add="+")
+
+		root.geometry("1200x800")
+		if self.settings["window_state"] == "fullscreen":
+			root.attributes("-fullscreen", True)
+			root.bind("<Escape>", lambda event: root.attributes("-fullscreen", False), add="+")
+		elif self.settings["window_state"] == "zoomed":
+			if IS_WINDOWS:
+				root.state("zoomed")
+			else:
+				root.attributes("-zoomed", True)
+		root.minsize(820, 520)
+		root.configure(background=SHELL)
+		style: ttk.Style = self.applyTheme(root)
+		self.modelFile: tk.StringVar = tk.StringVar(value=self.settings["model_file"])
+		try:
+			self.conversations: list[dict] = loadConversations(self.projects, self.notes, self.preferences)
+			for conversation in self.conversations:
+				if conversation["messages"]:
+					first: str = conversation["messages"][0]["content"]
+					if conversation["title"] == (first or "Image")[:40].replace("\n", " "):
+						conversation["title"] = chatTitle(first)
+		except (OSError, ValueError, TypeError, AttributeError) as error:
+			root.update_idletasks()
+			self.prompt("Cannot load conversations", str(error))
+			raise
+
+		self.chatModel: tk.StringVar = tk.StringVar(value=self.settings["chat_model"])
+		notebook: ttk.Notebook = ttk.Notebook(root)
+		notebook.pack(fill="both", expand=True)
+		chatTab: ttk.Frame = ttk.Frame(notebook)
+		settingsTab: ttk.Frame = ttk.Frame(notebook)
+		notebook.add(chatTab, text="Chat")
+		notebook.add(settingsTab, text="Settings")
+		self.buildChat(chatTab, icon)
+		root.bind("<FocusIn>", self.markRead, add="+")
+		self.view.bind("<Map>", lambda event: root.after_idle(self.markRead, event), add="+")
+		self.styleControls(style)
+		self.buildSettings(root, style, notebook, chatTab, settingsTab)
+		root.protocol("WM_DELETE_WINDOW", self.close)
+		root.after(100, self.pump)
+		root.after(60000, self.maintainLogs)
+		last: str = self.settings["last_chat"] if self.rememberChat.get() else ""
+		self.refreshList()
+		if isinstance(last, str) and last and self.chatList.exists("chat:" + last):
+			row: str = "chat:" + last
+			self.chatList.selection_set(row)
+			self.chatList.focus(row)
+			self.chatList.see(row)
+			self.onSelectChat(None)
+			self.input.focus_set()
+		else:
+			self.newChat()
+
+		def verifyPlugins() -> None:
+			try:
+				items: list[dict] = self.plugins.list()
+			except (OSError, ValueError, TypeError, KeyError) as error:
+				_logs.failure("daedalus", "Cannot read plugin registry", error)
+				return
+			for item in items:
+				try:
+					self.plugins.verify(item)
+				except (OSError, ValueError, TypeError, KeyError, RuntimeError) as error:
+					_logs.failure("daedalus", "Startup plugin verification failed", error)
+
+		threading.Thread(target=verifyPlugins, daemon=True).start()
+		self.detect()
+		if self.settings["auto_update"]:
+			threading.Thread(target=checkForUpdate, args=(HERE, self.events), daemon=True).start()
+
+	def maintainLogs(self) -> None:
+		_logs.maintain()
+		if _logs.warning:
+			self.showChatStatus(_logs.warning)
+		self.root.after(60000, self.maintainLogs)
+
+	def pump(self) -> None:
+		if self.closing:
+			return
+		while not self.events.empty():
+			item: tuple[str, object] = self.events.get()
+			kind: str = item[0]
+			value: object = item[1]
+			if kind == "log":
+				self.write(str(value))
+			elif kind == "status":
+				self.refreshModelLabel()
+				self.status.config(text=str(value))
+				if not self.chatBusy and not self.pendingSend:
+					self.showChatStatus(f"Model: {value}", transient=True)
+			elif kind == "desktop_stop":
+				_logs.record("desktop", "Emergency stop")
+				if self.desktop is value:
+					self.toggleDesktop()
+					self.showChatStatus("Desktop Control stopped.")
+			elif kind == "review":
+				self.reviewTool(value)
+			elif kind == "chat_delta":
+				self.onChatDelta(value)
+			elif kind == "chat_done":
+				self.onChatDone(value)
+			elif kind == "dictation":
+				self.onDictation(value)
+			elif kind == "download":
+				self.onDownload(value)
+			elif kind == "media_setup":
+				self.setupMedia(value[0], value[1], value[2])
+			elif kind == "system":
+				self.showSystem(value)
+			elif kind == "files":
+				repo, preferred, files = value
+				if self.repo.get().strip() == repo:
+					if preferred:
+						self.modelFile.set(preferred)
+					self.showFiles(files)
+			elif kind == "progress":
+				self.showProgress(value)
+			elif kind == "project_note":
+				self.memoryBusy = False
+				chat: dict | None = self.findConversation(value[0])
+				note: str = value[2]
+				if chat and note and chat["messages"][-1] is value[1] and not PRIVATE_RE.search(note):
+					self.notes[chat["id"]] = note[:320]
+					self.saveMemory(self.chatPath(chat["id"]).parent.name)
+			elif kind == "goal_checkpoint":
+				chatId, state = value
+				if self.goal and self.goal.session == chatId:
+					self.current["goal"] = state
+					try:
+						self.saveConversation(self.current)
+					except OSError:
+						self.goal.reason = "Could not save checkpoint. Check disk space and permissions."
+						self.stopGenerating()
+			elif kind == "chat_compacted":
+				compacted: dict | None = self.findConversation(str(value))
+				if compacted is not None:
+					self.saveConversation(compacted)
+					if compacted is self.current:
+						self.renderConversation()
+			elif kind == "llama_tag":
+				self.llamaTag.set(str(value))
+			elif kind == "cli_status":
+				self.cliStatus[value[0]].config(text=value[1])
+			elif kind == "optimized":
+				self.applyPreset(AUTO_PRESET)
+				self.ctx.set(int(value))
+		if self.pendingSend:
+			if self.pendingSend != self.sendDraft() or self.chatBusy:
+				self.stopGenerating()
+			elif not self.busy:
+				text: str = self.pendingSend[1].strip()
+				self.pendingSend = None
+				self.drawAction(self.actionHighlighted)
+				if serverReady():
+					self.submitDraft(text)
+				else:
+					self.showChatStatus("Model did not load. Your draft is still here. Check Settings for details.")
+		if self.glow:
+			# ponytail: 20 s after the last desktop tool covers the model's thinking between steps; longer gaps let the glow blink off.
+			self.glow.show(self.chatBusy and self.desktop is not None and not self.desktop.revoked.is_set() and time.monotonic() - self.desktop.used < 20)
+		self.root.after(50, self.pump)
+
+	def runTask(self, target: Callable[[], None]) -> None:
+		if self.busy:
+			self.write("Busy, wait for the current task.")
+			return
+		self.busy = True
+
+		def wrapper() -> None:
+			try:
+				target()
+			except Exception as e:
+				_logs.failure("daedalus", "Background task failed", e)
+				self.events.put(("log", f"ERROR: {e}"))
+				self.events.put(("status", "Error"))
+			finally:
+				self.busy = False
+
+		threading.Thread(target=wrapper, daemon=True).start()
+
+	def close(self) -> None:
+		from tools import _jobs
+
+		if self.closing:
+			return
+		if self.desktop and self.desktop.revoked.is_set():
+			self.settings["desktop_full"] = False
+		self.closing = True
+		bye: tk.Toplevel = tk.Toplevel(self.root, bg=PANEL, highlightbackground=EDGE, highlightthickness=1)
+		bye.withdraw()
+		bye.overrideredirect(True)
+		bye.transient(self.root)
+		tk.Label(bye, text="Bye!", font=(UI_FONT, 18, "bold"), bg=PANEL, fg=TEXT).pack(pady=(20, 4))
+		tk.Label(bye, text="Closing Daedalus...", font=(UI_FONT, 10), bg=PANEL, fg=MUTED).pack(padx=52, pady=(0, 20))
+		bye.update_idletasks()
+		x: int = self.root.winfo_rootx() + (self.root.winfo_width() - bye.winfo_reqwidth()) // 2
+		y: int = self.root.winfo_rooty() + (self.root.winfo_height() - bye.winfo_reqheight()) // 2
+		bye.geometry(f"+{x}+{y}")
+		bye.deiconify()
+		bye.lift()
+		bye.grab_set()
+		deadline: float = time.monotonic() + 1.2
+
+		def finish() -> None:
+			try:
+				self.disableDesktop()
+				self.stopGenerating()
+				if self.goal and not self.goal.answer:
+					self.current["goal"] = self.goal.snapshot()
+					self.saveConversation(self.current)
+				_jobs.shutdown()
+				browser = sys.modules.get("tools.browser._session")
+				if browser is not None:
+					browser.shutdown()
+				self.saveFromUi()
+				self.stop()
+				_logs.record("daedalus", "Application closed")
+			except Exception:
+				bye.destroy()
+				self.closing = False
+				self.root.after(50, self.pump)
+				raise
+			def endSessions() -> None:
+				for session, name, sha in self.plugins.openSessions.copy():
+					try:
+						item = self.plugins.records().get(name)
+						if item and item["enabled"] and item["sha"] == sha and "hook:SessionEnd" in item["permissions"]:
+							result = _plugin_exec.execute(self.plugins.verify(item), "hook:SessionEnd", {"session_id": session, "reason": "other"}, threading.Event())
+							if result.startswith("Blocked:"):
+								_logs.failure("daedalus", "Plugin session end blocked")
+					except Exception as error:
+						_logs.failure("daedalus", "Plugin session end failed", error)
+
+			if self.plugins.openSessions:
+				threading.Thread(target=endSessions, daemon=False).start()
+			self.root.after(max(0, int((deadline - time.monotonic()) * 1000)), self.root.destroy)
+
+		self.root.after(100, finish)

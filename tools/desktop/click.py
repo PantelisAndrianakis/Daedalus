@@ -1,0 +1,59 @@
+import threading
+from pathlib import Path
+
+NAME: str = "click"
+DESCRIPTION: str = "Click one visible control by exact name or ID, or use client-area x and y. For a fresh Calculator expression clear first, use button IDs, press equals once and compare the displayed expression and result with the request before capturing."
+PARAMETERS: dict = {
+	"window": ("string?", "ID from list_windows, required in Full control"),
+	"x": ("integer?", "X from screenshot left"),
+	"y": ("integer?", "Y from screenshot top"),
+	"name": ("string?", "Exact accessible name"),
+	"id": ("string?", "Automation ID"),
+	"double": ("boolean?", "Double click"),
+}
+
+def run(path: Path, args: dict, stop: threading.Event, snapshots: dict[Path, bytes]) -> str:
+	import uiautomation as auto
+	import win32api
+	import win32gui
+
+	grant = args["_desktop"]
+	if "name" in args or "id" in args:
+		grant.activate(args, stop)
+		with auto.UIAutomationInitializerInThread():
+			item: dict | None = grant.match(args, stop)
+			if not item or not item["enabled"]:
+				raise ValueError("No matching enabled control.")
+			args.update(x=item["x"], y=item["y"])
+	if "x" not in args or "y" not in args:
+		raise ValueError("Specify both x and y or an accessible control.")
+
+	for index in range(2 if args.get("double") else 1):
+		if index:
+			stop.wait(0.06)
+		point: tuple = grant.point(args, stop)
+		win32api.SetCursorPos(point)
+		hwnd: int = grant.window(args, stop, True)
+		if win32api.GetCursorPos() != point:
+			raise ValueError("Pointer moved.")
+		win32api.mouse_event(2, 0, 0)
+		win32api.mouse_event(4, 0, 0)
+
+	if win32gui.GetWindowText(hwnd) == "Calculator":
+		if stop.wait(0.15):
+			grant.check(stop)
+		display: dict[str, str] = {}
+		try:
+			with auto.UIAutomationInitializerInThread():
+				for _, control in grant.controls(args, stop):
+					key: str = control["id"]
+					if key in ("CalculatorExpression", "CalculatorResults"):
+						display[key] = control["name"]
+						if len(display) == 2:
+							break
+		except (OSError, ValueError):
+			grant.check(stop)
+		expression: str = display.get("CalculatorExpression") or "unavailable"
+		result: str = display.get("CalculatorResults") or "unavailable"
+		return f"Click sent. Expression: {expression}\nDisplay: {result}\nCheck against the requested calculation. If incorrect, clear and re-enter. Do not repeat equals."
+	return "Click sent. Verify the result."
