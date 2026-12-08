@@ -30,6 +30,8 @@ Choose **New project** to group chats, and drag chats between projects. Give the
 
 These choices persist across chats and restarts. Cloud providers receive the file contents and tool results they work with.
 
+Messages sent while the agent works wait above the box. The agent reads them after its current tool step and changes course; a reply without tools gets them when it ends. Each waiting message has **Send now**, which stops the reply and sends just that one, and **✕** to drop it.
+
 Drop images, text PDFs, DOCX or UTF-8 files onto the chat to attach them. For large documents, give a path and ask for specific pages instead.
 
 More in the [tools guide](tools/README.md), the [coding and recovery guide](tools/coding/README.md), the [Blender guide](tools/blender/README.md) and [MCP setup](tools/MCP.md).

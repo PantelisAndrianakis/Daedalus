@@ -68,6 +68,8 @@ class Launcher(Theme, Dialogs, Sidebar, Composer, SettingsPanel, ConversationSto
 		self.chatBusy: bool = False
 		# The conversation the running reply belongs to; others can be viewed meanwhile.
 		self.busyChat: dict | None = None
+		# The queued line (from conversation["queued"]) Send now picked; it goes out once the stopped reply ends.
+		self.sendAfterStop: str = ""
 		self.desktop: _desktop.Grant | None = None
 		self.team: Team | None = None
 		self.autonomous: bool = self.settings["autonomous"] is True
@@ -209,6 +211,8 @@ class Launcher(Theme, Dialogs, Sidebar, Composer, SettingsPanel, ConversationSto
 				self.onDictation(value)
 			elif kind == "download":
 				self.onDownload(value)
+			elif kind == "steer":
+				value(self.takeQueued())
 			elif kind == "media_setup":
 				self.setupMedia(value[0], value[1], value[2])
 			elif kind == "system":

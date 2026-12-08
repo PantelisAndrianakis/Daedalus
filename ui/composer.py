@@ -382,6 +382,8 @@ class Composer:
 		self.previews: tk.Canvas = tk.Canvas(inputFrame, height=68, width=1, bg=PANEL, highlightthickness=0, xscrollincrement=12)
 		self.previewScroll: ttk.Scrollbar = ttk.Scrollbar(inputFrame, orient="horizontal", command=self.previews.xview)
 		self.previews.configure(xscrollcommand=self.previewScroll.set)
+		# Messages queued while a reply runs, one row each, above everything else in the composer.
+		self.queueFrame: tk.Frame = tk.Frame(inputFrame, bg=PANEL)
 
 		def layoutComposer(event: tk.Event) -> None:
 			width: int = min(780, event.width - 4)
@@ -616,6 +618,7 @@ class Composer:
 
 	def renderConversation(self) -> None:
 		self.refreshWorkingFolder()
+		self.showQueue()
 		self.suggestReply()
 		title: str = self.current["title"] if self.current["messages"] else "Ungrouped"
 		draft: bool = not self.current["messages"]
@@ -1028,6 +1031,18 @@ class Composer:
 
 	def send(self) -> None:
 		text: str = self.input.get("1.0", "end").strip()
+		if self.chatBusy and text:
+			if self.current is not self.busyChat:
+				self.showChatStatus("Another chat is replying. Messages can be queued there.", transient=True)
+			elif self.pendingImages or self.pendingDocuments:
+				self.showChatStatus("Attachments can be sent when this reply ends.", transient=True)
+			else:
+				self.current.setdefault("queued", []).append(text)
+				self.input.delete("1.0", "end")
+				self.historyIndex = None
+				self.historyDraft = ""
+				self.showQueue()
+			return
 		if self.chatBusy or self.pendingSend or self.readingDrop or (not text and not self.pendingImages and not self.pendingDocuments):
 			return
 		if not _plugin_turn.direct(text) and self.chatModel.get() == LOCAL_MODEL:
@@ -1044,6 +1059,65 @@ class Composer:
 				self.drawAction(self.actionHighlighted)
 				return
 		self.submitDraft(text)
+
+	def showQueue(self) -> None:
+		for row in self.queueFrame.winfo_children():
+			row.destroy()
+		queued: list[str] = self.current.get("queued", []) if self.current else []
+		if not queued:
+			self.queueFrame.pack_forget()
+			self.fitComposer()
+			return
+		for index, text in enumerate(queued):
+			row: tk.Frame = tk.Frame(self.queueFrame, bg=PANEL)
+			row.pack(fill="x")
+			line: str = " ".join(text.split())
+			tk.Label(row, text="Queued: " + (line[:89] + "…" if len(line) > 90 else line), bg=PANEL, fg=MUTED, font=(UI_FONT, 9), anchor="w").pack(side="left", fill="x", expand=True)
+			ttk.Button(row, text="✕", style="Tool.TButton", cursor="hand2", command=lambda index=index: self.dropQueued(index)).pack(side="right")
+			ttk.Button(row, text="↑ Send now", style="Tool.TButton", cursor="hand2", command=lambda index=index: self.sendNow(index)).pack(side="right")
+		self.queueFrame.pack(side="top", fill="x", before=self.previews if self.previews.winfo_manager() else self.input)
+		self.queueFrame.update_idletasks()
+		self.fitComposer()
+
+	def dropQueued(self, index: int) -> None:
+		queued: list[str] = self.current.get("queued", [])
+		if index < len(queued):
+			del queued[index]
+		if not queued:
+			self.current.pop("queued", None)
+		self.showQueue()
+
+	def sendNow(self, index: int) -> None:
+		"""Send this queued line at once, stopping the running reply first; the other lines stay queued."""
+		if self.chatBusy and self.current is not self.busyChat:
+			self.showChatStatus("Another chat is replying. Send this when it ends.", transient=True)
+			return
+		queued: list[str] = self.current.get("queued", [])
+		if index >= len(queued):
+			return
+		text: str = queued.pop(index)
+		if not queued:
+			self.current.pop("queued", None)
+		self.showQueue()
+		if self.chatBusy:
+			self.sendAfterStop = text
+			self.stopGenerating()
+		else:
+			self.sendText(text)
+
+	def sendQueue(self) -> None:
+		"""Send the current chat's queued messages as one."""
+		text: str = "\n\n".join(self.current.pop("queued", []))
+		self.showQueue()
+		if text:
+			self.sendText(text)
+
+	def sendText(self, text: str) -> None:
+		"""A draft in the box joins the text instead of being sent half typed."""
+		draft: str = self.input.get("1.0", "end-1c")
+		self.input.replace("1.0", "end-1c", text + ("\n\n" + draft if draft.strip() else ""))
+		if not draft.strip() and not self.pendingImages and not self.pendingDocuments:
+			self.send()
 
 	def submitDraft(self, text: str) -> None:
 		if self.goalArmed:

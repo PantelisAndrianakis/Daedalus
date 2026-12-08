@@ -218,6 +218,10 @@ def streamChat(messages: list[dict], stopEvent: threading.Event, onDelta: Callab
 			onDelta("activity", f"Goal turn {goal.iteration}")
 		if stopEvent.is_set():
 			return {}
+		# Messages the user typed meanwhile join here, between rounds, so the model can change course.
+		redirect: str = services["steer"]() if turn and "steer" in services else ""
+		if redirect:
+			messages.append({"role": "user", "content": redirect})
 
 		calls: dict[int, dict] = {}
 		content: list[str] = []
@@ -524,6 +528,21 @@ class ChatGeneration:
 
 		runtime["ask_user"] = askUser
 
+		def steer() -> str:
+			"""This chat's queued messages, taken on the UI thread; empty when there are none or the reply stopped."""
+			if not conversation.get("queued"):
+				return ""
+			answer: queue.Queue = queue.Queue()
+			self.events.put(("steer", answer.put))
+			while not self.stopEvent.is_set():
+				try:
+					return answer.get(timeout=0.1)
+				except queue.Empty:
+					continue
+			return ""
+
+		runtime["steer"] = steer
+
 		def worker() -> None:
 			nonlocal systemPrompt
 			try:
@@ -736,6 +755,9 @@ class ChatGeneration:
 				while True:
 					if self.stopEvent.is_set():
 						break
+					redirect: str = services["steer"]() if steps and "steer" in services else ""
+					if redirect:
+						steps.append({"user": redirect, "result": "The user sent this while you worked. Follow it where it differs from the request."})
 
 					ticket: str = os.urandom(12).hex()
 					context: list[dict] = messages
@@ -839,6 +861,19 @@ class ChatGeneration:
 		if self.cliProc is not None and self.cliProc.poll() is None:
 			endTree(self.cliProc)
 
+	def takeQueued(self) -> str:
+		"""Split the running reply at a redirect: the queued messages become a user turn and a new reply continues below it."""
+		conversation: dict | None = self.busyChat
+		if conversation is None or not conversation.get("queued") or self.stopEvent.is_set():
+			return ""
+		text: str = "\n\n".join(conversation.pop("queued"))
+		reply: dict = conversation["messages"][-1]
+		reply["stats"] = "redirected"
+		conversation["messages"] += [{"role": "user", "content": text}, {"role": "assistant", "content": "", "reasoning": "", "model": reply.get("model", "")}]
+		if conversation is self.current:
+			self.renderConversation()
+		return text
+
 	def onChatDelta(self, value: tuple) -> None:
 		conversation: dict | None = self.findConversation(value[0])
 		if conversation is None:
@@ -894,6 +929,8 @@ class ChatGeneration:
 		else:
 			_logs.record("daedalus", "Chat stopped" if self.stopEvent.is_set() else "Chat completed")
 		self.chatBusy = False
+		chosen: str = self.sendAfterStop
+		self.sendAfterStop = ""
 		goal: Goal | None = self.goal
 		self.goal = None
 		self.goalButton.state(["!disabled"])
@@ -998,3 +1035,10 @@ class ChatGeneration:
 		if conversation is self.current:
 			self.renderConversation()
 		self.showChatStatus(reply.get("stats", "") or "Done")
+		# Send now picked one queued line; otherwise everything queued goes next unless the reply failed or was stopped.
+		if chosen and conversation is self.current:
+			self.sendText(chosen)
+		elif chosen:
+			conversation.setdefault("queued", []).insert(0, chosen)
+		elif conversation is self.current and conversation.get("queued") and not value[3] and not self.stopEvent.is_set():
+			self.sendQueue()

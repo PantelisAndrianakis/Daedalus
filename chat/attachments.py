@@ -279,6 +279,8 @@ class AttachmentControls:
 		base: int = 134
 		if self.previews.winfo_manager():
 			base = 202 + (self.previewScroll.winfo_reqheight() if self.previewScroll.winfo_manager() else 0)
+		if self.queueFrame.winfo_manager():
+			base += self.queueFrame.winfo_reqheight()
 		lines: int = int(self.input.tk.call(str(self.input), "count", "-update", "-displaylines", "1.0", "end"))
 		lineHeight: int = int(self.input.tk.call("font", "metrics", self.input.cget("font"), "-linespace"))
 		extra: int = max(0, min((lines - 2) * lineHeight, self.root.winfo_height() // 2 - base))
