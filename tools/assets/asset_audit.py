@@ -2,7 +2,7 @@ import threading
 from pathlib import Path
 
 NAME: str = "asset_audit"
-DESCRIPTION: str = "Check up to 1024 immediate image assets for decoding errors, exact duplicates and non-power-of-two sizes."
+DESCRIPTION: str = "Check immediate image assets for decoding errors, exact duplicates and non-power-of-two sizes."
 PARAMETERS: dict = {
 	"path": ("string", "Absolute asset directory"),
 	"references": ("string?", "Expected image filenames, one per line, to flag missing and unreferenced images"),
@@ -26,8 +26,6 @@ def run(path: Path, args: dict, stop: threading.Event, snapshots: dict[Path, byt
 
 		names.add(file.name)
 		count += 1
-		if count > 1024:
-			raise ValueError("Use a directory with at most 1024 images.")
 
 		try:
 			width, height = readImage(file).size
@@ -47,4 +45,4 @@ def run(path: Path, args: dict, stop: threading.Event, snapshots: dict[Path, byt
 			issues.append([missing, "Missing reference"])
 		for extra in sorted(names - expected):
 			issues.append([extra, "Not in supplied references"])
-	return json.dumps({"images": count, "issueCount": len(issues), "issues": issues[:100]})
+	return json.dumps({"images": count, "issueCount": len(issues), "issues": issues})

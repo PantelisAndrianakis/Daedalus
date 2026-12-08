@@ -22,8 +22,8 @@ def run(path: Path, args: dict, stop: threading.Event, snapshots: dict[Path, byt
 
 	grant = args["_desktop"]
 	seconds: int = args.get("seconds", 10)
-	if not 1 <= seconds <= 60:
-		raise ValueError("Choose 1 to 60 seconds.")
+	if seconds < 1:
+		raise ValueError("Choose 1 second or more.")
 
 	deadline: float = time.monotonic() + seconds
 	with auto.UIAutomationInitializerInThread():

@@ -35,4 +35,4 @@ def run(path: Path, args: dict, stop: threading.Event, snapshots: dict[Path, byt
 		cursor = parents[cursor]
 
 	route.reverse()
-	return json.dumps({"reachable": True, "steps": len(route) - 1, "path": route[:256], "truncated": len(route) > 256})
+	return json.dumps({"reachable": True, "steps": len(route) - 1, "path": route})

@@ -4,12 +4,12 @@ from pathlib import Path
 from PIL import Image
 
 def checkSize(width: int, height: int) -> None:
-	if min(width, height) < 1 or max(width, height) > 16384 or width * height > 24000000:
-		raise ValueError("Use positive dimensions up to 16384 per side and 24 megapixels.")
+	if min(width, height) < 1:
+		raise ValueError("Use positive dimensions.")
 
 def readImage(path: Path) -> Image.Image:
-	if not path.is_file() or path.resolve() != path or path.stat().st_size > 32000000:
-		raise ValueError(f"Expected a regular image up to 32 MB: {path}")
+	if not path.is_file() or path.resolve() != path:
+		raise ValueError(f"Expected a regular image: {path}")
 
 	with Image.open(path, formats=("PNG", "JPEG", "WEBP", "BMP", "GIF")) as source:
 		checkSize(*source.size)
@@ -25,11 +25,9 @@ def pack(path: Path, columns: int, stop: threading.Event, atlas: bool) -> str:
 	for entry in path.iterdir():
 		if entry.suffix.lower() == ".png":
 			files.append(entry)
-			if len(files) > 1024:
-				raise ValueError("Use at most 1024 PNG files.")
 
-	if not files or not 1 <= columns <= 1024:
-		raise ValueError("Provide PNG files and 1 to 1024 columns.")
+	if not files or columns < 1:
+		raise ValueError("Provide PNG files and 1 or more columns.")
 
 	files.sort()
 	columns = min(columns, len(files))

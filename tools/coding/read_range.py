@@ -13,8 +13,8 @@ PARAMETERS: dict = {
 def run(path: Path, args: dict, stop: threading.Event, snapshots: dict[Path, bytes]) -> str:
 	start: int = args["start"]
 	end: int = args["end"]
-	if not 1 <= start <= end or end - start >= 500:
-		raise ValueError("Provide 1 to 500 lines starting at line 1 or later.")
+	if not 1 <= start <= end:
+		raise ValueError("Provide a range starting at line 1 or later.")
 
 	data: bytes = capture([path])[path]
 	if data is None or b"\x00" in data:
@@ -23,8 +23,5 @@ def run(path: Path, args: dict, stop: threading.Event, snapshots: dict[Path, byt
 	if start > len(lines):
 		raise ValueError(f"File has only {len(lines)} lines.")
 	result: str = "\n".join(f"{i + 1}: {lines[i]}" for i in range(start - 1, min(end, len(lines))))
-	if len(result) > 30000:
-		raise ValueError("Range exceeds 30000 characters. Narrow it.")
-	if len(data) <= 2000000:
-		snapshots[path] = data
+	snapshots[path] = data
 	return result

@@ -10,8 +10,8 @@ PARAMETERS: dict = {
 def run(path: Path, args: dict, stop: threading.Event, snapshots: dict[Path, bytes]) -> str:
 	goal = args["_goal"]
 	criteria: str = args["criteria"].strip()
-	if not 1 <= len(criteria) <= 800:
-		raise ValueError("Provide up to 800 characters of criteria.")
+	if not criteria:
+		raise ValueError("Provide criteria.")
 	if goal.criteria and criteria != goal.criteria:
 		raise ValueError("The criteria are already set.")
 	goal.criteria = criteria

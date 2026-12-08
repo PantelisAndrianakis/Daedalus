@@ -3,7 +3,7 @@ from pathlib import Path
 from ._history import capture, files, save
 
 NAME: str = "create_snapshot"
-DESCRIPTION: str = "Save a file or project tree locally in this chat. Return a snapshot ID. Limit 64 MiB, 5000 files."
+DESCRIPTION: str = "Save a file or project tree locally in this chat. Return a snapshot ID."
 PARAMETERS: dict = {
 	"path": ("string", "Absolute file or directory"),
 }

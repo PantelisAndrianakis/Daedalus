@@ -17,8 +17,8 @@ def run(path: Path | None, args: dict, stop: threading.Event, snapshots: dict[Pa
 			continue
 
 		data: dict = json.loads(args[key])
-		if not isinstance(data, dict) or not data or len(data) > 64:
-			raise ValueError("Supply 1 to 64 numeric metrics.")
+		if not isinstance(data, dict) or not data:
+			raise ValueError("Supply numeric metrics.")
 
 		for value in data.values():
 			if type(value) not in (float, int) or not isfinite(value):

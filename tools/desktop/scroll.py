@@ -7,15 +7,15 @@ PARAMETERS: dict = {
 	"window": ("string?", "ID from list_windows, required in Full control"),
 	"x": ("integer?", "X from screenshot left"),
 	"y": ("integer?", "Y from screenshot top"),
-	"steps": ("integer", "Signed wheel steps, up to 30"),
+	"steps": ("integer", "Signed wheel steps"),
 }
 
 def run(path: Path, args: dict, stop: threading.Event, snapshots: dict[Path, bytes]) -> str:
 	import win32api
 
 	steps: int = args["steps"]
-	if not 1 <= abs(steps) <= 30:
-		raise ValueError("Choose 1 to 30 wheel steps.")
+	if steps == 0:
+		raise ValueError("Choose a nonzero number of wheel steps.")
 	grant = args["_desktop"]
 	point: tuple = grant.point(args, stop)
 	win32api.SetCursorPos(point)

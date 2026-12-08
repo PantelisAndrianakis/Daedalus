@@ -2,7 +2,6 @@ import socket
 import threading
 from ipaddress import IPv4Address, IPv6Address, ip_address
 from pathlib import Path
-from time import monotonic
 from urllib.parse import SplitResult, urljoin, urlsplit
 
 from lxml import html
@@ -23,7 +22,6 @@ def run(path: Path | None, args: dict, stop: threading.Event, snapshots: dict[Pa
 	if offset < 0:
 		raise ValueError("Expected a nonnegative offset.")
 
-	deadline: float = monotonic() + 20
 	for hop in range(6):
 		if stop.is_set():
 			raise Cancelled("Stopped.")
@@ -76,16 +74,11 @@ def run(path: Path | None, args: dict, stop: threading.Event, snapshots: dict[Pa
 					if stop.is_set():
 						raise Cancelled("Stopped.")
 
-					if monotonic() >= deadline:
-						raise TimeoutError("Page fetch timed out.")
-
 					chunk: bytes = response.read1(65536)
 					if not chunk:
 						break
 
 					data.extend(chunk)
-					if len(data) > 2000000:
-						raise ValueError("Page exceeds 2 MB.")
 
 		text: str = data.decode("utf-8", errors="replace")
 		if kind in ("text/html", "application/xhtml+xml") and text.strip():

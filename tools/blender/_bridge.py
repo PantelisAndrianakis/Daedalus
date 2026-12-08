@@ -97,8 +97,6 @@ def execute(request: dict) -> str:
 			if name and item.name != name:
 				continue
 			objects.append({"name": item.name, "type": item.type, "location": list(item.location), "rotation": [math.degrees(angle) for angle in item.rotation_euler], "scale": list(item.scale), "materials": [slot.name for slot in item.material_slots]})
-			if len(objects) >= 200:
-				break
 		return json.dumps({"objects": objects, "count": len(scene.objects), "camera": scene.camera.name if scene.camera else None, "range": [scene.frame_start, scene.frame_end], "frame": scene.frame_current})
 
 	if action in ("modify", "animate", "material") and obj is None:
@@ -174,7 +172,7 @@ def execute(request: dict) -> str:
 		width: int = args.get("width", 640 if preview else 1920)
 		height: int = args.get("height", 360 if preview else 1080)
 		samples: int = args.get("samples", 2 if preview else 32)
-		if not (4 <= width <= 8192 and 4 <= height <= 8192 and 1 <= samples <= 1024):
+		if width < 4 or height < 4 or samples < 1:
 			raise ValueError("Invalid dimensions or sample count.")
 		render: Any = scene.render
 		settings: dict = {"engine": "CYCLES", "resolution_x": width, "resolution_y": height, "resolution_percentage": 100, "filepath": output, "use_compositing": False, "use_sequencer": False, "use_border": False, "use_multiview": False}
@@ -212,7 +210,7 @@ def execute(request: dict) -> str:
 	elif action == "script":
 		namespace: dict = {"bpy": bpy, "__name__": "__main__"}
 		exec(args["code"], namespace)
-		result = str(namespace.get("result", result))[:16000]
+		result = str(namespace.get("result", result))
 	elif action == "undo":
 		finished(bpy.ops.ed.undo())
 		return result

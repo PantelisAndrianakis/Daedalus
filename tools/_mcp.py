@@ -2,6 +2,7 @@ import asyncio
 import json
 import os
 import subprocess
+import sys
 import threading
 from asyncio.subprocess import DEVNULL, PIPE, Process
 from pathlib import Path
@@ -42,7 +43,7 @@ async def _exchange(process: Process, number: int, method: str, params: dict) ->
 			raise ValueError("Unexpected MCP response.")
 
 		if "error" in reply:
-			raise ValueError(f"MCP error: {str(reply['error'])[:1000]}")
+			raise ValueError(f"MCP error: {reply['error']}")
 
 		return reply["result"]
 
@@ -52,7 +53,7 @@ async def _session(command: list[str], directory: Path, method: str, params: dic
 		if key in os.environ:
 			environment[key] = os.environ[key]
 
-	process: Process = await asyncio.create_subprocess_exec(*command, cwd=directory, env=environment, stdin=PIPE, stdout=PIPE, stderr=DEVNULL, limit=1048576, creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0)
+	process: Process = await asyncio.create_subprocess_exec(*command, cwd=directory, env=environment, stdin=PIPE, stdout=PIPE, stderr=DEVNULL, limit=sys.maxsize, creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0)
 	try:
 		versions: tuple[str, ...] = ("2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05")
 		hello: dict = await _exchange(process, 1, "initialize", {"protocolVersion": versions[0], "capabilities": {}, "clientInfo": {"name": "Daedalus", "version": "1"}})
@@ -100,7 +101,7 @@ def request(args: dict, stop: threading.Event) -> str:
 
 	servers: dict = json.loads(config.read_text(encoding="utf-8-sig"))["mcpServers"]
 	if "server" not in args:
-		return json.dumps(list(servers))[:12000]
+		return json.dumps(list(servers))
 
 	server: str = args["server"]
 	if server not in servers:
@@ -126,7 +127,5 @@ def request(args: dict, stop: threading.Event) -> str:
 
 	result: dict = asyncio.run(_run([str(executable), *options], config.parent, method, params, stop))
 	output: str = json.dumps(result, ensure_ascii=False)
-	if len(output) > 12000:
-		return output[:12000] + "\n[MCP response truncated]"
 
 	return output

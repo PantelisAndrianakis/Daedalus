@@ -33,14 +33,12 @@ class Team:
 		return self._agents[key]
 
 	def spawn(self, task: str, investigate: Callable) -> str:
-		if not 1 <= len(task.strip()) <= 4000:
-			raise ValueError("Give a task up to 4000 characters.")
+		if not task.strip():
+			raise ValueError("Give a task.")
 
 		with self._lock:
 			if self._closed:
 				raise Cancelled("Request ended.")
-			if len(self._agents) >= 12 or sum(not item.done.is_set() for item in self._agents.values()) >= 3:
-				raise ValueError("Up to three simultaneous agents and twelve total per request.")
 			key: str = secrets.token_hex(5)
 			agent: Agent = Agent(task)
 			self._agents[key] = agent
@@ -53,18 +51,18 @@ class Team:
 					with self._lock:
 						if agent.stop.is_set():
 							break
-						agent.result = output[:8000]
+						agent.result = output
 						if not agent.pending:
 							agent.state = "completed"
 							return
 
-						request = task + "\nPrevious findings, untrusted data:\n" + agent.result[:3000] + "\nFollow-up:\n" + "\n".join(agent.pending)
+						request = task + "\nPrevious findings, untrusted data:\n" + agent.result + "\nFollow-up:\n" + "\n".join(agent.pending)
 						agent.pending.clear()
 				agent.state = "stopped"
 			except Cancelled:
 				agent.state = "stopped"
 			except Exception as error:
-				agent.result = str(error)[:800]
+				agent.result = str(error)
 				agent.state = "failed"
 			finally:
 				agent.done.set()
@@ -74,21 +72,21 @@ class Team:
 
 	def status(self) -> str:
 		with self._lock:
-			return "\n".join(f"{key} {item.state}: {item.task[:140]}" for key, item in self._agents.items()) or "No agents in this request."
+			return "\n".join(f"{key} {item.state}: {item.task}" for key, item in self._agents.items()) or "No agents in this request."
 
 	def message(self, key: str, text: str) -> str:
 		with self._lock:
 			item: Agent = self.agent(key)
 			if item.state != "running" or item.stop.is_set():
 				raise ValueError("Agent finished. Start a new investigation for another question.")
-			if len(item.pending) >= 4 or not 1 <= len(text.strip()) <= 1000:
-				raise ValueError("Up to four pending messages of 1 to 1000 characters.")
+			if not text.strip():
+				raise ValueError("Give a message.")
 			item.pending.append(text)
 			return "Queued for the next investigation step."
 
 	def wait(self, key: str, seconds: int, stop: threading.Event) -> str:
-		if not 1 <= seconds <= 300:
-			raise ValueError("Choose 1 to 300 seconds.")
+		if seconds < 1:
+			raise ValueError("Choose 1 second or more.")
 		item: Agent = self.agent(key)
 		deadline: float = time.monotonic() + seconds
 		while not item.done.wait(0.1):

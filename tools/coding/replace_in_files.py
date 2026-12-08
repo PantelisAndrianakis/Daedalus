@@ -35,8 +35,6 @@ def run(path: Path, args: dict, stop: threading.Event, snapshots: dict[Path, byt
 		if match not in text:
 			continue
 		replacement: str = new.replace("\r\n", "\n").replace("\n", ending)
-		if len(data) + text.count(match) * max(0, len(replacement.encode()) - len(match.encode())) > 2000000 or len(data) > 2000000:
-			raise ValueError(f"Edited files cannot exceed 2 MB: {file}")
 		before[file] = data
 		after[file] = text.replace(match, replacement).encode()
 	return apply(NAME, args, stop, snapshots, before, after) + (f"\nSkipped {skipped} binary or non-UTF-8 files." if skipped else "")

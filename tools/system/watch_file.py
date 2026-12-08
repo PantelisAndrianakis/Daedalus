@@ -10,13 +10,13 @@ NAME: str = "watch_file"
 DESCRIPTION: str = "Wait for creation, removal or a change to file metadata without reading file contents."
 PARAMETERS: dict = {
 	"path": ("string", "Absolute file path"),
-	"seconds": ("integer?", "Wait 1 to 60 seconds, default 10"),
+	"seconds": ("integer?", "Seconds to wait, default 10"),
 }
 
 def run(path: Path | None, args: dict, stop: threading.Event, snapshots: dict[Path, bytes]) -> str:
 	seconds: int = args.get("seconds", 10)
-	if not 1 <= seconds <= 60:
-		raise ValueError("Choose 1 to 60 seconds.")
+	if seconds < 1:
+		raise ValueError("Choose 1 second or more.")
 
 	def metadata() -> tuple[int, int, int] | None:
 		try:

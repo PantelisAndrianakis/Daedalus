@@ -2,7 +2,6 @@ import os
 import signal
 import subprocess
 import tempfile
-import time
 import threading
 from pathlib import Path
 
@@ -24,19 +23,15 @@ def run(path: Path, args: dict, stop: threading.Event, snapshots: dict[Path, byt
 
 	with tempfile.TemporaryFile() as output:
 		process: subprocess.Popen = subprocess.Popen(args, cwd=path, stdin=subprocess.DEVNULL, stdout=output, stderr=subprocess.STDOUT, start_new_session=not WINDOWS, creationflags=subprocess.CREATE_NO_WINDOW if WINDOWS else 0)
-		deadline: float = time.monotonic() + 120
 		while process.poll() is None:
-			if stop.wait(0.1) or time.monotonic() >= deadline or os.fstat(output.fileno()).st_size > 8388608:
+			if stop.wait(0.1):
 				if WINDOWS:
 					subprocess.run([os.path.join(os.environ["SystemRoot"], "System32", "taskkill.exe"), "/T", "/F", "/PID", str(process.pid)], capture_output=True, creationflags=subprocess.CREATE_NO_WINDOW)
 				else:
 					os.killpg(process.pid, signal.SIGKILL)
 
 				process.wait(timeout=5)
-				if stop.is_set():
-					raise Cancelled("Command stopped.")
-				raise ValueError("Command exceeded the 120 second or 8 MiB output limit.")
+				raise Cancelled("Command stopped.")
 
-		length: int = output.tell()
-		output.seek(max(0, length - 6000))
-		return f"Exit {process.returncode}\n" + ("[last 6000 bytes]\n" if length > 6000 else "") + output.read(6000).decode("utf-8", "replace")
+		output.seek(0)
+		return f"Exit {process.returncode}\n" + output.read().decode("utf-8", "replace")

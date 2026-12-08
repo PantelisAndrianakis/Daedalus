@@ -21,5 +21,5 @@ def run(path: Path, args: dict, stop: threading.Event, snapshots: dict[Path, byt
 	quote: str = args.get("evidence", "").strip()
 	if not goal.criteria or not goal.evidence or len(quote) < min(6, len(goal.evidence.strip())) or not quote or quote not in goal.evidence:
 		raise ValueError("Set criteria, verify the result and quote a matching excerpt from check_goal.")
-	goal.answer = answer + "\n\nVerification (" + goal.source + "): " + quote[:500]
+	goal.answer = answer + "\n\nVerification (" + goal.source + "): " + quote
 	return goal.answer

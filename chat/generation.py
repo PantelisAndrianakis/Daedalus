@@ -150,7 +150,7 @@ def streamChat(messages: list[dict], stopEvent: threading.Event, onDelta: Callab
 
 	snapshots: dict[Path, bytes] = {}
 	base: int = len(messages)
-	budget: int = max(1200, min(16000, (contextSize or 4096) * 2))
+	budget: int = max(1200, (contextSize or 4096) * 2)
 	caps: dict = services.get("tool_caps", {})
 	parallel: bool = goal is None and caps.get("supports_parallel_tool_calls") is True
 	objects: bool = caps.get("supports_object_arguments") is True
@@ -788,12 +788,13 @@ class ChatGeneration:
 							goal.answer += plugins.finalCheck(goal.answer)
 						self.events.put(("chat_delta", (conversationId, "content", goal.answer or goal.reason)))
 						break
-					if len(result) > 6000:
-						result = result[:6000] + "\n[output truncated]"
+					# ponytail: guard only against overflowing a cloud context (about 128k tokens); raise if providers grow.
+					if len(result) > 200000:
+						result = result[:200000] + "\n[output truncated]"
 					self.events.put(("chat_delta", (conversationId, "activity", call["name"] + (" · " + result[:160] if result.startswith(("Tool failed", "Exit ", "Edited ", "Created ")) else " · done"))))
 					steps.append({"tool": call["name"], "arguments": request["arguments"], "result": result})
 					coding_tools.recordResult(call, result, active, reads, steps[-1], "result")
-					while len(steps) > 1 and len(json.dumps(steps)) > 16000:
+					while len(steps) > 1 and len(json.dumps(steps)) > 200000:
 						previous: dict = steps.pop(0)
 						if goal:
 							goal.compact(previous.get("tool", "reply"), previous["result"])

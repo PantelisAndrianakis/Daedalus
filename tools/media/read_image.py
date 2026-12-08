@@ -13,12 +13,10 @@ def run(path: Path, args: dict, stop: threading.Event, snapshots: dict[Path, byt
 	import io
 	from PIL import Image, ImageOps
 
-	if not path.is_file() or path.stat().st_size > 20000000:
-		raise ValueError("Choose a regular image up to 20 MB.")
+	if not path.is_file():
+		raise ValueError("Choose a regular image.")
 
 	with Image.open(path, formats=("PNG", "JPEG", "WEBP", "GIF", "BMP")) as image:
-		if image.width * image.height > 24000000:
-			raise ValueError("Image exceeds 24 megapixels.")
 		image.thumbnail((1536, 1536))
 		buffer: io.BytesIO = io.BytesIO()
 		ImageOps.exif_transpose(image).convert("RGB").save(buffer, format="PNG")

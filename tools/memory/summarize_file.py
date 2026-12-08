@@ -12,8 +12,8 @@ def run(path: Path | None, args: dict, stop: threading.Event, snapshots: dict[Pa
 	from contextlib import closing
 	import hashlib
 
-	if not path.is_file() or path.stat().st_size > 1000000:
-		raise ValueError("Select a text file up to 1 MB.")
+	if not path.is_file():
+		raise ValueError("Select a text file.")
 	data: bytes = path.read_bytes()
 	if b"\0" in data:
 		raise ValueError("Binary file.")

@@ -200,6 +200,6 @@ def execute(name: str, path: Path | None, args: dict, stop: threading.Event) -> 
 			stream.close()
 
 	rows: list = []
-	for flow, count in flows.most_common(30):
+	for flow, count in flows.most_common():
 		rows.append({"protocol": flow[0], "source": flow[1], "destination": flow[2], "ports": flow[3:], "packets": count})
 	return json.dumps({"matched": sum(protocols.values()), "protocols": protocols, "skipped": skipped, "filtered": filtered, "untracked_packets": other, "top_flows": rows})

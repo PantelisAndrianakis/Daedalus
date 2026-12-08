@@ -8,7 +8,7 @@ Restart Daedalus after adding or changing a tool. Use the same interpreter as th
 - `files`, `search`, `git` and `svn` handle files, source navigation and repository inspection.
 - [Coding and recovery](coding/README.md) covers builds, tests, bulk edits and snapshots. Local edit history lives in `~/.daedalus/history`.
 - `memory` indexes projects, searches code locally, compares files with previous reads and estimates context usage. Indexes and file baselines live in `~/.daedalus/index`. Searching saved chats requires approval and can send matching text to the selected provider.
-- `agents` runs up to three simultaneous read-only investigations. Collect results with `wait_agent` before the reply ends. `tasks` manages commands and task lists. `goals` manages Goal Mode.
+- `agents` runs read-only investigations in parallel. Collect results with `wait_agent` before the reply ends. `tasks` manages commands and task lists. `goals` manages Goal Mode.
 - `browser` uses a separate Playwright browser per chat. Run `python -m playwright install chromium` once. `web` handles web searches and page requests. `system` inspects processes, ports, logs and HTTP responses.
 - `desktop` controls Windows. [Blender](blender/README.md) uses normal chat permissions. Blender scripts require review even in Autonomous mode.
 - `media` reads images and PDFs. `mcp` connects to external tool servers. `discovery` finds tools by name or description.
@@ -32,11 +32,11 @@ Use `tool_search` with `svn` to list all 22 tools. Merges preview by default. Co
 
 ## Scope and limits
 
-Daedalus advertises the basic tools and a catalog. The model uses `tool_search` to load up to eight additional schemas at a time. A repeated page keeps one full copy in the active tool history. File reads still check disk for edits. Local chat uses the compaction threshold in Settings. The syntax index caches up to 128 source files in memory. It rebuilds entries when the source changes.
+Daedalus advertises the basic tools and a catalog. The model uses `tool_search` to load every matching schema. A repeated page keeps one full copy in the active tool history. File reads still check disk for edits. Local chat uses the compaction threshold in Settings. The syntax index caches up to 128 source files in memory. It rebuilds entries when the source changes.
 
-Python and Java lookups match syntax. References can include unrelated methods with the same name. For compiler warnings and errors, request `diagnostics` with `compile` on one standalone file. For projects that need dependencies, use the project's build command. Regex search skips files over 2 MB, generated dependency directories and links. A patch applies ordered exact replacements to one previously read file.
+Python and Java lookups match syntax. References can include unrelated methods with the same name. For compiler warnings and errors, request `diagnostics` with `compile` on one standalone file. For projects that need dependencies, use the project's build command. Regex search skips generated dependency directories and links. A patch applies ordered exact replacements to one previously read file.
 
-Project tasks persist in `~/.daedalus/tasks.sqlite3` by absolute project directory. Background jobs belong to one chat, retain the latest 6000 bytes and end on app exit. Detached processes can outlive the parent. A subagent uses the selected model with a separate read-only investigation context.
+Project tasks persist in `~/.daedalus/tasks.sqlite3` by absolute project directory. Background jobs belong to one chat, keep all their output and end on app exit. Detached processes can outlive the parent. A subagent uses the selected model with a separate read-only investigation context.
 
 Image analysis uses a running local llama.cpp vision model with a compatible projector, including when a cloud model requests it. PDF reading extracts embedded text. Web searches send the query to external search services. See [MCP setup](MCP.md) for trusted local servers.
 

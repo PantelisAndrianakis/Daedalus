@@ -1,7 +1,6 @@
 import ast
 import os
 import threading
-import time
 from collections.abc import Iterable
 from functools import lru_cache
 from pathlib import Path
@@ -41,8 +40,6 @@ def _index(path: Path, source: str) -> list[Entry]:
 			return [Entry("error", f"column {error.offset or 1}: {error.msg}", line, line)]
 
 		def visit(node: ast.AST, owner: str, called: bool = False) -> None:
-			if len(entries) >= 12000:
-				raise ValueError("File exceeds 12000 indexed symbols.")
 			if isinstance(node, (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)):
 				kind: str = "class" if isinstance(node, ast.ClassDef) else "function"
 				start: int = node.decorator_list[0].lineno if node.decorator_list else node.lineno
@@ -70,9 +67,6 @@ def _index(path: Path, source: str) -> list[Entry]:
 	root: Node = Parser(Language(tree_sitter_java.language())).parse(source.encode("utf-8")).root_node
 	stack: list[tuple[Node, str]] = [(root, "")]
 	while stack:
-		if len(entries) >= 12000:
-			raise ValueError("File exceeds 12000 indexed symbols.")
-
 		node, owner = stack.pop()
 		start: int = node.start_point.row + 1
 		end: int = node.end_point.row + 1
@@ -120,23 +114,17 @@ def inspectSource(tool: str, path: Path, args: dict, stop: threading.Event) -> s
 		lines.append("Syntactic matches only. Receiver types and aliases are unresolved.")
 
 	headerCount: int = len(lines)
-	deadline: float = time.monotonic() + 15
 	scanned: int = 0
 	skipped: int = 0
 	walk: Iterable[tuple[str | Path, list[str], list[str]]] = os.walk(path, onerror=raiseWalkError) if directory else [(path.parent, [], [path.name])]
 	for folder, dirs, files in walk:
 		if stop.is_set():
 			raise Cancelled("Stopped.")
-		if time.monotonic() > deadline:
-			return "\n".join(lines) + "\n[Partial results: time limit reached.]"
 
 		dirs[:] = sorted(entry for entry in dirs if entry not in (".git", ".venv", "node_modules", "__pycache__", "build", "target", ".gradle") and Path(folder, entry).resolve() == Path(folder, entry))
 		for filename in sorted(files):
 			if stop.is_set():
 				raise Cancelled("Stopped.")
-			if time.monotonic() > deadline or scanned >= 2000 or len(lines) >= 100:
-				return "\n".join(lines) + "\n[Partial results: scan or output limit reached.]"
-
 			file: Path = Path(folder, filename)
 			if file.suffix.lower() not in (".py", ".java"):
 				continue
@@ -146,10 +134,6 @@ def inspectSource(tool: str, path: Path, args: dict, stop: threading.Event) -> s
 				if file.resolve() != file or not file.is_file():
 					skipped += 1
 					continue
-
-				info: os.stat_result = file.stat()
-				if info.st_size > 1_000_000:
-					raise ValueError("Source exceeds 1 MB.")
 
 				source: str = file.read_text(encoding="utf-8-sig")
 				entries: list[Entry] = _index(file, source)
@@ -164,9 +148,6 @@ def inspectSource(tool: str, path: Path, args: dict, stop: threading.Event) -> s
 			names: list[str] = []
 			matches: list[Entry] = []
 			for entry in entries:
-				if len(lines) >= 100:
-					return "\n".join(lines) + "\n[Partial results: output limit reached.]"
-
 				location: str = f"{display}:{entry.start}"
 				if entry.kind == "error":
 					lines.append(f"{location}: syntax error: {entry.name}")
@@ -197,14 +178,14 @@ def inspectSource(tool: str, path: Path, args: dict, stop: threading.Event) -> s
 				lines.append(f"{location}-{entry.end}: {entry.kind} {qualified}")
 
 			if tool == "project_map":
-				lines.append(f"{display}: " + (", ".join(names)[:300] or "(no top-level declarations)"))
+				lines.append(f"{display}: " + (", ".join(names) or "(no top-level declarations)"))
 			elif tool == "read_symbol" and matches:
 				if len(matches) > 1:
-					return "Ambiguous symbol. Specify qualified name and start line: " + ", ".join(str(item.start) for item in matches[:30])
+					return "Ambiguous symbol. Specify qualified name and start line: " + ", ".join(str(item.start) for item in matches)
 
 				match: Entry = matches[0]
 				body: str = "".join(source.splitlines(keepends=True)[match.start - 1:match.end])
-				return f"{display}:{match.start}-{match.end}\n" + body[:12000] + ("\n[Truncated. Continue with read_file.]" if len(body) > 12000 else "")
+				return f"{display}:{match.start}-{match.end}\n" + body
 
 	if len(lines) == headerCount:
 		lines.append(f"No syntax errors in {scanned} files." if tool == "diagnostics" else f"No matches in {scanned} files.")

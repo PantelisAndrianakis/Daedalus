@@ -44,7 +44,7 @@ def windows() -> dict[str, str]:
 		try:
 			label: str = win32gui.GetWindowText(hwnd)
 			if label and win32gui.GetClassName(hwnd) not in ("Shell_TrayWnd", "Progman", "WorkerW"):
-				items[identity(hwnd)] = label[:180]
+				items[identity(hwnd)] = label
 		except (ValueError, win32gui.error):
 			pass
 		return True
@@ -130,27 +130,22 @@ class Grant:
 		hwnd: int = self.window(args, stop)
 		left, top = win32gui.ClientToScreen(hwnd, (0, 0))
 		pending: deque = deque([auto.ControlFromHandle(hwnd)])
-		deadline: float = time.monotonic() + 6
-		count: int = 0
 		while pending:
 			self.check(stop)
-			if count >= 500 or time.monotonic() > deadline:
-				raise ValueError("Control scan limit reached. Narrow the view.")
 			control: Any = pending.popleft()
-			count += 1
 			if control.IsPassword:
 				continue
 
 			if not control.IsOffscreen:
 				box: Any = control.BoundingRectangle
-				item: dict = {"name": control.Name[:180], "id": control.AutomationId[:120], "type": control.ControlTypeName, "enabled": control.IsEnabled, "x": (box.left + box.right) // 2 - left, "y": (box.top + box.bottom) // 2 - top}
+				item: dict = {"name": control.Name, "id": control.AutomationId, "type": control.ControlTypeName, "enabled": control.IsEnabled, "x": (box.left + box.right) // 2 - left, "y": (box.top + box.bottom) // 2 - top}
 				if control.ControlTypeName in ("EditControl", "ComboBoxControl"):
 					pattern: Any = control.GetPattern(auto.PatternId.ValuePattern)
 					if pattern:
-						item["value"] = pattern.Value[:300]
+						item["value"] = pattern.Value
 				yield control, item
 
-			pending.extend(control.GetChildren()[:500])
+			pending.extend(control.GetChildren())
 
 	def match(self, args: dict, stop: threading.Event) -> dict | None:
 		expected: dict = {key: args[key] for key in ("name", "id", "type", "enabled", "value") if key in args}

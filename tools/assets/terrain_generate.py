@@ -16,8 +16,8 @@ def run(path: Path, args: dict, stop: threading.Event, snapshots: dict[Path, byt
 	from ._images import saveImage
 
 	size: tuple[int, int] = (args["width"], args["height"])
-	if path.suffix.lower() != ".png" or min(size) < 2 or max(size) > 4096:
-		raise ValueError("Choose a PNG with dimensions from 2 to 4096.")
+	if path.suffix.lower() != ".png" or min(size) < 2:
+		raise ValueError("Choose a PNG with dimensions of 2 or more.")
 
 	rng: random.Random = random.Random(args["seed"])
 	terrain: Image.Image = Image.new("L", size)

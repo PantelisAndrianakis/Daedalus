@@ -25,8 +25,8 @@ def run(path: Path, args: dict, stop: threading.Event, snapshots: dict[Path, byt
 		db.execute("CREATE TABLE IF NOT EXISTS tasks(id INTEGER PRIMARY KEY AUTOINCREMENT, project TEXT, title TEXT, done INTEGER DEFAULT 0)")
 		if action == "add":
 			title: str = args.get("title", "").strip()
-			if not 1 <= len(title) <= 300:
-				raise ValueError("Provide a task title of 1 to 300 characters.")
+			if not title:
+				raise ValueError("Provide a task title.")
 			db.execute("INSERT INTO tasks(project,title) VALUES (?,?)", (project, title))
 		elif action in ("complete", "reopen", "remove"):
 			key: tuple = (project, args.get("id"))

@@ -6,7 +6,7 @@ DESCRIPTION: str = "Record a silent MP4 of the approved window in Daedalus/recor
 PARAMETERS: dict = {
 	"window": ("string?", "Approved window ID, required in Full control"),
 	"seconds": ("integer?", "Positive duration in seconds, default 5"),
-	"fps": ("integer?", "1 to 30 frames per second, default 10"),
+	"fps": ("integer?", "Frames per second, default 10"),
 }
 
 def run(path: Path, args: dict, stop: threading.Event, snapshots: dict[Path, bytes]) -> str:
@@ -16,13 +16,15 @@ def run(path: Path, args: dict, stop: threading.Event, snapshots: dict[Path, byt
 	import subprocess
 	import time
 	from PIL import Image
-	from ._frames import bounded, frame, wait
+	from ._frames import frame, wait
 
 	seconds: int = args.get("seconds", 5)
 	if seconds < 1:
 		raise ValueError("Choose a positive duration in seconds.")
 
-	fps: int = bounded(args.get("fps", 10), 1, 30)
+	fps: int = args.get("fps", 10)
+	if fps < 1:
+		raise ValueError("Choose a positive fps.")
 	encoder: Path | None = None
 	for directory in os.get_exec_path():
 		candidate: Path = Path(directory) / "ffmpeg.exe"

@@ -20,7 +20,7 @@ To exercise the tools, choose unused paths in an existing local directory and ru
 ]
 ```
 
-Inspect lists up to 200 objects. Modify accepts XYZ arrays encoded as strings, with Euler angles in degrees. Animate takes a JSON string such as `[{"frame":1,"location":[0,0,0]},{"frame":30,"location":[1,0,0]}]`. Material accepts linear RGBA. Render and preview write still PNG files from the active camera with CPU Cycles, bypassing compositing and sequencing. Use read_image to inspect the result. Import supports OBJ, STL, GLB and glTF. Export supports geometry-only OBJ, STL and binary GLB. Choose unused output paths for renders, exports and Save As.
+Inspect lists every object. Modify accepts XYZ arrays encoded as strings, with Euler angles in degrees. Animate takes a JSON string such as `[{"frame":1,"location":[0,0,0]},{"frame":30,"location":[1,0,0]}]`. Material accepts linear RGBA. Render and preview write still PNG files from the active camera with CPU Cycles, bypassing compositing and sequencing. Use read_image to inspect the result. Import supports OBJ, STL, GLB and glTF. Export supports geometry-only OBJ, STL and binary GLB. Choose unused output paths for renders, exports and Save As.
 
 ## Live mode
 

@@ -17,6 +17,5 @@ def run(path: Path, args: dict, stop: threading.Event, snapshots: dict[Path, byt
 		if not path.is_file():
 			raise ValueError("Expected a log file.")
 		with path.open("rb") as stream:
-			stream.seek(max(0, path.stat().st_size - 16000))
-			return stream.read(16000).decode("utf-8", "replace")
+			return stream.read().decode("utf-8", "replace")
 	return gameTask(args["_session"], args["task_id"], False)

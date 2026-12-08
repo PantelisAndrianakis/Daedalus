@@ -5,7 +5,7 @@ NAME: str = "type_text"
 DESCRIPTION: str = "Type literal Unicode text into the focused field. Focus it first."
 PARAMETERS: dict = {
 	"window": ("string?", "ID from list_windows, required in Full control"),
-	"text": ("string", "Literal text, up to 4000 characters"),
+	"text": ("string", "Literal text"),
 }
 
 def run(path: Path, args: dict, stop: threading.Event, snapshots: dict[Path, bytes]) -> str:
@@ -13,8 +13,8 @@ def run(path: Path, args: dict, stop: threading.Event, snapshots: dict[Path, byt
 
 	grant = args["_desktop"]
 	text: str = args["text"]
-	if not 1 <= len(text) <= 4000:
-		raise ValueError("Choose 1 to 4000 characters.")
+	if not text:
+		raise ValueError("Provide text to type.")
 	grant.activate(args, stop)
 	with auto.UIAutomationInitializerInThread():
 		focused = auto.GetFocusedControl()

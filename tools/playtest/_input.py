@@ -14,8 +14,8 @@ def sequence(args: dict, stop: threading.Event, scenario: bool = False) -> str:
 	import win32api
 
 	steps: list[dict] = json.loads(args["steps"])
-	if not isinstance(steps, list) or not 1 <= len(steps) <= 100:
-		raise ValueError("Provide 1 to 100 steps.")
+	if not isinstance(steps, list) or not steps:
+		raise ValueError("Provide 1 or more steps.")
 
 	duration: int = 0
 	assertions: int = 0
@@ -28,7 +28,7 @@ def sequence(args: dict, stop: threading.Event, scenario: bool = False) -> str:
 			raise ValueError(f"Invalid action or fields for {action}.")
 
 		if action in ("key", "wait"):
-			duration += bounded(step.get("ms"), 1, 10000)
+			duration += bounded(step.get("ms"), 1)
 			if action == "key":
 				key: str = step.get("key")
 				if type(key) is not str or not key.isascii():
@@ -47,8 +47,8 @@ def sequence(args: dict, stop: threading.Event, scenario: bool = False) -> str:
 			assertions += 1
 			bounded(step.get("threshold", 1), 0, 100)
 
-	if duration > 60000 or scenario != bool(assertions):
-		raise ValueError("Limit timed steps to 60 seconds. Only game_playtest accepts assertions and requires at least one.")
+	if scenario != bool(assertions):
+		raise ValueError("Only game_playtest accepts assertions and requires at least one.")
 
 	grant: Grant = args["_desktop"]
 	grant.activate(args, stop)

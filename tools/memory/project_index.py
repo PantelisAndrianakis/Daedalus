@@ -17,5 +17,5 @@ def run(path: Path | None, args: dict, stop: threading.Event, snapshots: dict[Pa
 	found, status = refresh(path, stop)
 	lines: list[str] = [status]
 	for name in sorted(found)[offset:offset + 40]:
-		lines.append(name + " | " + found[name].replace("\n", " ")[:105])
+		lines.append(name + " | " + found[name].replace("\n", " "))
 	return "\n".join(lines)

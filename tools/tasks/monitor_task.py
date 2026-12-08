@@ -9,14 +9,14 @@ DESCRIPTION: str = "Wait until a background task prints a line matching a regula
 PARAMETERS: dict = {
 	"task_id": ("string", "ID returned by run_background"),
 	"pattern": ("string?", "Regular expression matched against each new output line; omit to wait for exit"),
-	"seconds": ("integer?", "1 to 3600, default 600"),
-	"from_start": ("boolean?", "Also scan output printed before this call, as far back as the kept 6000 bytes"),
+	"seconds": ("integer?", "Seconds to wait, default 600"),
+	"from_start": ("boolean?", "Also scan output printed before this call"),
 }
 
 def run(path: Path | None, args: dict, stop: threading.Event, snapshots: dict[Path, bytes]) -> str:
 	seconds: int = args.get("seconds", 600)
-	if not 1 <= seconds <= 3600:
-		raise ValueError("Wait for 1 to 3600 seconds.")
+	if seconds < 1:
+		raise ValueError("Wait for 1 second or more.")
 	pattern: re.Pattern[str] | None = None
 	if "pattern" in args:
 		try:

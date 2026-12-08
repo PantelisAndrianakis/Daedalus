@@ -4,7 +4,7 @@ from pathlib import Path
 from .._jobs import inspectTask
 
 NAME: str = "task_output"
-DESCRIPTION: str = "List tasks in this session or read the latest 6000 bytes for one task."
+DESCRIPTION: str = "List tasks in this session or read all output of one task."
 PARAMETERS: dict = {
 	"task_id": ("string?", "ID returned by run_background"),
 }

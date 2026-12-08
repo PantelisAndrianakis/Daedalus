@@ -8,8 +8,8 @@ from pathlib import Path
 from ..coding_tools import Cancelled
 
 def rows(path: Path, stop: threading.Event) -> Iterator[dict[str, str]]:
-	if not path.is_file() or path.stat().st_size > 64 * 1024 * 1024:
-		raise ValueError("Choose a regular CSV file up to 64 MiB.")
+	if not path.is_file():
+		raise ValueError("Choose a regular CSV file.")
 
 	with path.open(encoding="utf-8-sig", newline="") as stream:
 		reader: csv.DictReader = csv.DictReader(stream, strict=True)
@@ -23,8 +23,8 @@ def rows(path: Path, stop: threading.Event) -> Iterator[dict[str, str]]:
 				raise Cancelled("Stopped.")
 
 			count += 1
-			if count > 500000 or None in row or None in row.values():
-				raise ValueError(f"Too many records or invalid CSV width at record {count}.")
+			if None in row or None in row.values():
+				raise ValueError(f"Invalid CSV width at record {count}.")
 			yield row
 
 		if not count:
@@ -60,6 +60,5 @@ def checkTrace(path: Path, stop: threading.Event, physics: bool) -> str:
 
 		if not passed:
 			failed += 1
-			if failed <= 10:
-				failures.append({"record": checked, "case": case[:120], "actual": actual[:40], "expected": expected[:40]})
+			failures.append({"record": checked, "case": case, "actual": actual, "expected": expected})
 	return json.dumps({"checked": checked, "failed": failed, "failures": failures})

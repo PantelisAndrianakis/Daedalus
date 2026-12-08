@@ -130,16 +130,13 @@ def execute(name: str, path: Path, args: dict, stop: threading.Event, snapshots:
 						process.wait()
 						raise Cancelled("SVN interrupted. Check status before retrying.")
 				errors.seek(0)
-				warning: bytes = errors.read(12000)
+				warning: bytes = errors.read()
 				if process.returncode:
 					raise ValueError(warning.decode("utf-8", "replace").strip() or f"SVN exited with {process.returncode}.")
 				output.seek(0)
 				if action == "restore":
 					return output.read()
-				data: bytes = output.read(24001)
-				if len(data) > 24000:
-					data = data[:24000] + b"\n[output truncated]"
-				return data + warning
+				return output.read() + warning
 
 	if action in ("restore", "revert", "resolve"):
 		file: Path = path / args["target"]

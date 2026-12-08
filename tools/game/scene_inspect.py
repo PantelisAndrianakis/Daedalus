@@ -46,4 +46,4 @@ def run(path: Path, args: dict, stop: threading.Event, snapshots: dict[Path, byt
 					references.extend(re.findall(r"guid:\s*([0-9a-fA-F]{32})", line))
 	else:
 		raise ValueError("Export binary scenes as text or glTF to inspect them.")
-	return json.dumps({"node_count": len(nodes), "nodes": nodes[:100], "references": list(dict.fromkeys(references))[:100]}, ensure_ascii=False)
+	return json.dumps({"node_count": len(nodes), "nodes": nodes, "references": list(dict.fromkeys(references))}, ensure_ascii=False)

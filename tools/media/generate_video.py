@@ -6,9 +6,9 @@ NAME: str = "generate_video"
 DESCRIPTION: str = "Generate a short video from a text prompt, optionally starting from an image, on this computer with the video model chosen in Settings (MiniMax H3 uncensored by default, which also makes matching sound) and show its first frame in the chat. The local chat model is unloaded meanwhile and a call takes several minutes. Write the prompt in English and describe subject, motion, camera, lighting and, for MiniMax H3, the sound. Call this directly whenever the user asks for a video, clip or animation of anything; it is ready to use and needs no files, setup or code reading first."
 PARAMETERS: dict = {
 	"prompt": ("string", "Detailed description of the video"),
-	"seconds": ("integer?", "Length, 1 to 5 seconds, default 3"),
-	"width": ("integer?", "Pixels, a multiple of 32 from 256 to 1280; the model's default when omitted"),
-	"height": ("integer?", "Pixels, a multiple of 32 from 256 to 1280; the model's default when omitted"),
+	"seconds": ("integer?", "Length in seconds, default 3"),
+	"width": ("integer?", "Pixels, a multiple of 32 from 256; the model's default when omitted"),
+	"height": ("integer?", "Pixels, a multiple of 32 from 256; the model's default when omitted"),
 	"seed": ("integer?", "Reuse a seed from an earlier result to remake it; random when omitted"),
 	"image": ("string?", "PNG, JPEG or BMP file to use as the first frame, cropped to fit; the prompt then describes what happens next"),
 }
@@ -18,11 +18,11 @@ def run(path: Path | None, args: dict, stop: threading.Event, snapshots: dict[Pa
 	seconds: int = args.get("seconds", 3)
 	if not args["prompt"].strip():
 		raise ValueError("Describe the video in prompt.")
-	if not 1 <= seconds <= 5:
-		raise ValueError("Make videos of 1 to 5 seconds.")
+	if seconds < 1:
+		raise ValueError("Make videos of 1 second or more.")
 	for side in ("width", "height"):
-		if side in args and not (256 <= args[side] <= 1280 and args[side] % 32 == 0):
-			raise ValueError("Width and height must be multiples of 32 from 256 to 1280.")
+		if side in args and not (args[side] >= 256 and args[side] % 32 == 0):
+			raise ValueError("Width and height must be multiples of 32 from 256.")
 	image: str = ""
 	if args.get("image"):
 		# A relative path is read from the chat's project folder.

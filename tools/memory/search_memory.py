@@ -16,8 +16,8 @@ def run(path: Path | None, args: dict, stop: threading.Event, snapshots: dict[Pa
 	root: Path = args["_services"]["memory"]
 	query: str = args["query"].strip().casefold()
 	limit: int = args.get("limit", 6)
-	if not query or not 1 <= limit <= 20:
-		raise ValueError("Provide a nonempty query and limit from 1 to 20.")
+	if not query or limit < 1:
+		raise ValueError("Provide a nonempty query and a limit of 1 or more.")
 	project: str = args.get("project", "").casefold()
 	hits: list[str] = []
 	files: list[Path] = [] if project else [root / "memory.json"]
@@ -28,7 +28,7 @@ def run(path: Path | None, args: dict, stop: threading.Event, snapshots: dict[Pa
 	for file in files:
 		if stop.is_set():
 			raise Cancelled("Stopped.")
-		if not file.is_file() or file.resolve() != file or file.stat().st_size > 32000000:
+		if not file.is_file() or file.resolve() != file:
 			continue
 		try:
 			data: dict = json.loads(file.read_text(encoding="utf-8"))

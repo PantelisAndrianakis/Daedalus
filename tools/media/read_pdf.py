@@ -6,7 +6,7 @@ from pypdf import PdfReader
 NAME: str = "read_pdf"
 DESCRIPTION: str = "Extract text from one local PDF page. Scanned images require separate OCR."
 PARAMETERS: dict = {
-	"path": ("string", "Absolute PDF path, up to 20 MB"),
+	"path": ("string", "Absolute PDF path"),
 	"page": ("integer?", "Page number starting at 1"),
 	"offset": ("integer?", "Characters to skip on this page, default 0"),
 }
@@ -14,8 +14,8 @@ PARAMETERS: dict = {
 def run(path: Path, args: dict, stop: threading.Event, snapshots: dict[Path, bytes]) -> str:
 	page: int = args.get("page", 1)
 	offset: int = args.get("offset", 0)
-	if not path.is_file() or path.stat().st_size > 20000000:
-		raise ValueError("Expected a regular PDF file up to 20 MB.")
+	if not path.is_file():
+		raise ValueError("Expected a regular PDF file.")
 
 	with path.open("rb") as stream:
 		if stream.read(5) != b"%PDF-":

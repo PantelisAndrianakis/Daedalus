@@ -188,7 +188,7 @@ def execute(name: str, path: Path, args: dict, stop: threading.Event) -> str:
 			for offset in range(len(words) - size + 1):
 				phrases[" ".join(words[offset:offset + size]).casefold()] += 1
 	if name == "repetition_check":
-		return "\n".join(f"{count}x {phrase}" for phrase, count in phrases.most_common(25) if count > 1) or "No repeated phrases."
+		return "\n".join(f"{count}x {phrase}" for phrase, count in phrases.most_common() if count > 1) or "No repeated phrases."
 	total: int = sum(counts.values())
 	result: dict = {"words": total, "characters": characters, "paragraphs": paragraphs}
 	if name == "book_statistics":

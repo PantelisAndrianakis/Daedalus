@@ -6,7 +6,7 @@ DESCRIPTION: str = "Rank source passages by project-local latent semantic analys
 PARAMETERS: dict = {
 	"path": ("string", "Absolute project folder"),
 	"query": ("string", "Question or code concept"),
-	"limit": ("integer?", "1 to 15 results"),
+	"limit": ("integer?", "Number of results, default 6"),
 }
 
 def run(path: Path | None, args: dict, stop: threading.Event, snapshots: dict[Path, bytes]) -> str:
@@ -19,8 +19,8 @@ def run(path: Path | None, args: dict, stop: threading.Event, snapshots: dict[Pa
 
 	query: str = args["query"].strip()
 	limit: int = args.get("limit", 6)
-	if not query or not 1 <= limit <= 15:
-		raise ValueError("Provide a query and limit from 1 to 15.")
+	if not query or limit < 1:
+		raise ValueError("Provide a query and a limit of 1 or more.")
 
 	def terms(text: str) -> str:
 		return re.sub(r"([a-z0-9])([A-Z])", r"\1 \2", text.replace("_", " ")).lower()
@@ -32,18 +32,13 @@ def run(path: Path | None, args: dict, stop: threading.Event, snapshots: dict[Pa
 		if stop.is_set():
 			raise Cancelled("Stopped.")
 		item: Path = path / file
-		if item.resolve() != item or not item.is_file() or item.stat().st_size > 1000000:
+		if item.resolve() != item or not item.is_file():
 			continue
 		lines: list[str] = item.read_text(encoding="utf-8-sig").splitlines()
 		for start in range(0, len(lines), 35):
-			block: str = " ".join(lines[start:start + 35])[:2400]
-			labels.append(f"{file}:{start + 1} | " + " ".join(block.split())[:260])
+			block: str = " ".join(lines[start:start + 35])
+			labels.append(f"{file}:{start + 1} | " + " ".join(block.split()))
 			docs.append(terms(file + " " + summary[:150] + " " + block))
-			if len(docs) == 6000:
-				break
-		if len(docs) == 6000:
-			status += " Partial search at 6000 blocks."
-			break
 	if not docs:
 		return status + "\nNo searchable text."
 

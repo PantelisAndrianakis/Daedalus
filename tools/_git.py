@@ -28,13 +28,12 @@ def inspectRepository(path: Path, options: list[str], stop: threading.Event) -> 
 		output: bytearray = bytearray()
 
 		def readOutput() -> None:
-			output.extend(process.stdout.read(12001))
+			output.extend(process.stdout.read())
 
 		reader: threading.Thread = threading.Thread(target=readOutput, daemon=True)
 		reader.start()
-		deadline: float = time.monotonic() + 30
 		while process.poll() is None:
-			if stop.wait(0.05) or len(output) > 12000 or time.monotonic() >= deadline:
+			if stop.wait(0.05):
 				process.kill()
 				process.wait()
 				break
@@ -43,14 +42,12 @@ def inspectRepository(path: Path, options: list[str], stop: threading.Event) -> 
 		if stop.is_set():
 			raise Cancelled("Git stopped.")
 
-		result: str = output[:12000].decode("utf-8", "replace")
+		result: str = output.decode("utf-8", "replace")
 		if process.returncode and options[0] in ("init", "--literal-pathspecs"):
-			raise ValueError(result.strip() or "Git failed or timed out.")
-		if len(output) > 12000:
-			return result + "\n[output truncated]"
+			raise ValueError(result.strip() or "Git failed.")
 
 		if process.returncode:
-			raise ValueError(result.strip() or "Git timed out.")
+			raise ValueError(result.strip() or "Git failed.")
 		return result or "No changes."
 
 def revision(path: Path, value: str, stop: threading.Event) -> str:

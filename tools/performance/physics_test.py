@@ -4,7 +4,7 @@ from pathlib import Path
 from ._trace import checkTrace
 
 NAME: str = "physics_test"
-DESCRIPTION: str = "Check engine CSV assertions and return checked, failed and the first ten failures."
+DESCRIPTION: str = "Check engine CSV assertions and return checked, failed and every failure."
 PARAMETERS: dict = {
 	"path": ("string", "Absolute CSV path with case,expected,actual,tolerance (numeric, absolute)"),
 }

@@ -43,8 +43,8 @@ def run(path: Path, args: dict, stop: threading.Event, snapshots: dict[Path, byt
 	after: State = {}
 	for file, locations in positions.items():
 		data: bytes = before[file]
-		if data is None or len(data) + len(locations) * len(new.encode()) > 2000000:
-			raise ValueError("Edited files cannot exceed 2 MB.")
+		if data is None:
+			raise ValueError(f"Expected a regular file: {file}")
 		encoding: str = "utf-8-sig" if data.startswith(codecs.BOM_UTF8) else "utf-8"
 		lines: list[str] = data.decode(encoding).splitlines(keepends=True)
 		for index, column, old in sorted(locations, reverse=True):

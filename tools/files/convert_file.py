@@ -75,5 +75,5 @@ def media(path: Path, output: Path, options: list[str], stop: threading.Event) -
 	error: str = process.stderr.read().decode("utf-8", "replace").strip()
 	if process.returncode:
 		output.unlink(missing_ok=True)
-		raise ValueError(f"ffmpeg failed: {error[-600:] or f'exit {process.returncode}'}")
+		raise ValueError(f"ffmpeg failed: {error or f'exit {process.returncode}'}")
 	return f"Saved {output} ({os.path.getsize(output)} bytes)"

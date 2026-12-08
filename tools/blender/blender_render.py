@@ -9,7 +9,7 @@ PARAMETERS: dict = {
 	"path": ("string", "Absolute .blend path. Background edits save in place"),
 	"live": ("boolean?", "Use the enabled live bridge instead of background Blender"),
 	"width": ("integer?", "Width 4 to 8192"),
-	"height": ("integer?", "Height 4 to 8192"),
+	"height": ("integer?", "Height, 4 or more"),
 	"samples": ("integer?", "Samples 1 to 1024"),
 	"output": ("string", "Absolute new file path"),
 }

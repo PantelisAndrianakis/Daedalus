@@ -12,8 +12,8 @@ def run(path: Path, args: dict, stop: threading.Event, snapshots: dict[Path, byt
 	import json
 	from ._grid import checkGrid
 
-	if path.suffix.lower() != ".json" or len(args["rows"]) > 2000000:
-		raise ValueError("Provide a .json destination and at most two million characters.")
+	if path.suffix.lower() != ".json":
+		raise ValueError("Provide a .json destination.")
 
 	grid: list[list[int]] = json.loads(args["rows"])
 	checkGrid(grid)

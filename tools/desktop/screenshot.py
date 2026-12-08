@@ -18,8 +18,8 @@ def run(path: Path, args: dict, stop: threading.Event, snapshots: dict[Path, byt
 	grant = args["_desktop"]
 	hwnd: int = grant.activate(args, stop)
 	_, _, width, height = win32gui.GetClientRect(hwnd)
-	if not 0 < width * height <= 24000000:
-		raise ValueError("Choose a window up to 24 megapixels.")
+	if width * height <= 0:
+		raise ValueError("Choose a visible window.")
 	image = ImageGrab.grab(window=hwnd)
 	if image.size != (width, height):
 		raise ValueError("Window size changed during capture. Try again.")

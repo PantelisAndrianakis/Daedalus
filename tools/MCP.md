@@ -19,4 +19,4 @@ On Linux, use paths such as `/usr/bin/python3` and `/opt/trusted/server.py`. The
 
 Call `mcp_list` without arguments for server names. Pass `server` to inspect tools and `cursor` to request another page. For `mcp_call`, pass `server`, `tool` and a JSON object encoded as an `arguments` string. Each request starts a fresh server process with a 30-second timeout. Stop ends that process. A server can perform persistent actions and launch its own processes. Stopping a request does not undo those actions.
 
-Responses have a 1 MiB line limit and a 12,000-character display limit. The client supports tools over standard input and output only. It does not provide sampling, roots or elicitation.
+The client supports tools over standard input and output only. It does not provide sampling, roots or elicitation.

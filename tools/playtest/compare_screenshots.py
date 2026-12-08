@@ -24,7 +24,6 @@ def run(path: Path, args: dict, stop: threading.Event, snapshots: dict[Path, byt
 			raise ValueError("Use absolute local PNG paths.")
 
 		with Image.open(file, formats=["PNG"]) as image:
-			bounded(image.width * image.height, 1, 24000000)
 			images.append(image.convert("RGB"))
 
 	change: float = difference(*images)

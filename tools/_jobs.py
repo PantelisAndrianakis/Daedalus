@@ -13,10 +13,8 @@ from .coding_tools import WINDOWS
 class _Job:
 	def __init__(self, process: subprocess.Popen):
 		self.process: subprocess.Popen = process
-		self.tail: bytearray = bytearray()
-		# Total bytes ever received, so a watcher can tell which tail bytes are new and whether any scrolled out unseen.
-		self.received: int = 0
-		self.truncated: bool = False
+		# Everything the task printed. ponytail: kept in memory, spool to a file if long-running tasks get chatty.
+		self.output: bytearray = bytearray()
 		self.done: bool = False
 		self.game: bool = False
 
@@ -28,11 +26,7 @@ class _Job:
 					break
 
 				with _lock:
-					self.received += len(chunk)
-					self.tail.extend(chunk)
-					if len(self.tail) > 6000:
-						del self.tail[:-6000]
-						self.truncated = True
+					self.output.extend(chunk)
 
 		self.process.wait()
 		with _lock:
@@ -107,7 +101,7 @@ def inspectTask(session: str, taskId: str | None, terminate: bool) -> str:
 			task.terminate()
 
 		status: str = f"Exit {task.process.returncode}" if task.done or terminate or task.game and task.process.poll() is not None else "Running"
-		return status + "\n" + ("[last 6000 bytes]\n" if task.truncated else "") + task.tail.decode("utf-8", "replace")
+		return status + "\n" + task.output.decode("utf-8", "replace")
 
 def watchTask(session: str, taskId: str, pattern: "re.Pattern[str] | None", seconds: int, fromStart: bool, stop: threading.Event, gate: "Callable[[], None] | None") -> str:
 	"""Block until a task prints a line matching pattern, exits or seconds pass. Only output after the call counts unless fromStart."""
@@ -117,24 +111,17 @@ def watchTask(session: str, taskId: str, pattern: "re.Pattern[str] | None", seco
 		task: _Job | None = _jobs.get((session, taskId))
 		if task is None:
 			raise ValueError("Unknown task ID.")
-		scanned: int = task.received - len(task.tail) if fromStart else task.received
+		start: int = 0 if fromStart else len(task.output)
 
+	scanned: int = start
 	pending: bytes = b""
-	missed: bool = False
 	deadline: float = time.monotonic() + seconds
 	while True:
 		with _lock:
-			received: int = task.received
-			window: bytes = bytes(task.tail)
+			fresh: bytes = bytes(task.output[scanned:])
 			done: bool = task.done
-		first: int = received - len(window)
-		if scanned < first:
-			# More than the 6000 byte tail arrived between two checks; the skipped part was never scanned.
-			missed = True
-			scanned = first
-			pending = b""
-		lines: list[bytes] = (pending + window[scanned - first:]).split(b"\n")
-		scanned = received
+		scanned += len(fresh)
+		lines: list[bytes] = (pending + fresh).split(b"\n")
 		pending = lines.pop()
 		if done and pending:
 			lines.append(pending)
@@ -146,20 +133,21 @@ def watchTask(session: str, taskId: str, pattern: "re.Pattern[str] | None", seco
 				# A line cap keeps a pathological pattern from stalling on one enormous line.
 				if pattern.search(text[:4000]):
 					status: str = f"exited with code {task.process.returncode}" if done else "still running"
-					return _watchReport(f"Matched: {text[:500]}\nTask {status}.", window, missed)
+					return _watchReport(f"Matched: {text}\nTask {status}.", task, start)
 
 		if done:
-			return _watchReport(f"Task exited with code {task.process.returncode}" + (" without a match." if pattern is not None else "."), window, missed)
+			return _watchReport(f"Task exited with code {task.process.returncode}" + (" without a match." if pattern is not None else "."), task, start)
 		if time.monotonic() >= deadline:
-			return _watchReport(f"Task still running after {seconds} seconds" + (" without a match" if pattern is not None else "") + ". Call monitor_task again to keep waiting.", window, missed)
+			return _watchReport(f"Task still running after {seconds} seconds" + (" without a match" if pattern is not None else "") + ". Call monitor_task again to keep waiting.", task, start)
 		if gate is not None:
 			gate()
 		if stop.wait(0.25):
 			raise Cancelled("Stopped.")
 
-def _watchReport(headline: str, window: bytes, missed: bool) -> str:
-	notice: str = "\n[Output arrived faster than it could be scanned; some lines were skipped.]" if missed else ""
-	return headline + notice + "\nLast output:\n" + window[-1500:].decode("utf-8", "replace")
+def _watchReport(headline: str, task: _Job, start: int) -> str:
+	with _lock:
+		output: bytes = bytes(task.output[start:])
+	return headline + "\nOutput:\n" + output.decode("utf-8", "replace")
 
 def gameTask(session: str, taskId: str, close: bool, force: bool = False) -> str:
 	with _lock:

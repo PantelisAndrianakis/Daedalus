@@ -3,7 +3,6 @@ import os
 import re
 import sqlite3
 import threading
-import time
 from contextlib import closing
 from pathlib import Path
 
@@ -58,7 +57,6 @@ def refresh(root: Path, stop: threading.Event) -> tuple[dict[str, str], str]:
 	found: dict[str, str] = {}
 	changed: int = 0
 	skipped: int = 0
-	deadline: float = time.monotonic() + 25
 	with closing(database()) as db, db:
 		previous: dict = {file: (stamp, summary) for file, stamp, summary in db.execute("SELECT file,stamp,summary FROM files WHERE root=?", (key,))}
 		for folder, dirs, names in os.walk(root):
@@ -67,8 +65,6 @@ def refresh(root: Path, stop: threading.Event) -> tuple[dict[str, str], str]:
 			for name in sorted(names):
 				if stop.is_set():
 					raise Cancelled("Indexing stopped.")
-				if len(found) >= 5000 or time.monotonic() > deadline:
-					return found, "Partial index. Limit of 5000 files or 25 seconds reached."
 
 				file: Path = base / name
 				if file.suffix.lower() not in SOURCE or name.startswith("."):
@@ -77,9 +73,6 @@ def refresh(root: Path, stop: threading.Event) -> tuple[dict[str, str], str]:
 					if file.is_symlink() or file.resolve() != file or not file.is_file():
 						continue
 					stat: os.stat_result = file.stat()
-					if stat.st_size > 1000000:
-						skipped += 1
-						continue
 					relative: str = file.relative_to(root).as_posix()
 					stamp: str = f"{stat.st_size}:{stat.st_mtime_ns}:{stat.st_ctime_ns}"
 					old: tuple | None = previous.pop(relative, None)

@@ -1,6 +1,5 @@
 import threading
 from pathlib import Path
-from time import monotonic
 from urllib.parse import SplitResult, urlsplit
 
 from urllib3 import PoolManager, Timeout
@@ -10,11 +9,11 @@ from ..coding_tools import Cancelled
 from ._sensitive import redact
 
 NAME: str = "http_request"
-DESCRIPTION: str = "Send one HTTP or HTTPS request including to local services. Return status and up to 8 KB of untrusted text. No redirects, credentials or retries."
+DESCRIPTION: str = "Send one HTTP or HTTPS request including to local services. Return status and the untrusted response text. No redirects, credentials or retries."
 PARAMETERS: dict = {
 	"url": ("string", "Absolute URL without credentials"),
 	"method": ("string?", "GET, HEAD, POST, PUT, PATCH or DELETE, default GET"),
-	"body": ("string?", "UTF-8 request body up to 64 KB"),
+	"body": ("string?", "UTF-8 request body"),
 	"content_type": ("string?", "application/json or text/plain, default application/json"),
 }
 
@@ -29,8 +28,8 @@ def run(path: Path | None, args: dict, stop: threading.Event, snapshots: dict[Pa
 	kind: str = args.get("content_type", "application/json")
 	if method not in ("GET", "HEAD", "POST", "PUT", "PATCH", "DELETE") or kind not in ("application/json", "text/plain"):
 		raise ValueError("Unsupported method or content type.")
-	if len(body) > 65536 or (body and method in ("GET", "HEAD")):
-		raise ValueError("Use up to 64 KB of body data with POST, PUT, PATCH or DELETE.")
+	if body and method in ("GET", "HEAD"):
+		raise ValueError("Send body data only with POST, PUT, PATCH or DELETE.")
 
 	try:
 		with PoolManager() as pool:
@@ -41,17 +40,14 @@ def run(path: Path | None, args: dict, stop: threading.Event, snapshots: dict[Pa
 					return status
 
 				data: bytearray = bytearray()
-				deadline: float = monotonic() + 10
-				while len(data) < 8193:
+				while True:
 					if stop.is_set():
 						raise Cancelled("Stopped.")
-					if monotonic() >= deadline:
-						raise TimeoutError("HTTP response timed out.")
 
-					chunk: bytes = response.read1(8193 - len(data))
+					chunk: bytes = response.read1(65536)
 					if not chunk:
 						break
 					data.extend(chunk)
-				return status + "\n" + redact(data[:8192].decode("utf-8", errors="replace")) + ("\n[truncated]" if len(data) > 8192 else "")
+				return status + "\n" + redact(data.decode("utf-8", errors="replace"))
 	except HTTPError:
 		raise ValueError("HTTP request failed. Check the address, TLS certificate and server availability.") from None

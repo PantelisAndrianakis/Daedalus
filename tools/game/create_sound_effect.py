@@ -23,8 +23,8 @@ def run(path: Path, args: dict, stop: threading.Event, snapshots: dict[Path, byt
 	if effect not in durations or path.suffix.lower() != ".wav":
 		raise ValueError("Choose click, impact, wind or whoosh and a new .wav file.")
 	duration: int = args.get("duration_ms", durations[effect])
-	if not 1 <= duration <= 60000:
-		raise ValueError("Use 1 to 60000 ms for a single sound effect.")
+	if duration < 1:
+		raise ValueError("Use a positive duration in ms.")
 	rng = random.Random(args.get("seed", 0))
 	count: int = duration * 48
 	data = bytearray(count * 2)

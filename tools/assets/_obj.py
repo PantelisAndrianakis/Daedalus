@@ -3,8 +3,8 @@ import threading
 from pathlib import Path
 
 def readMesh(path: Path, stop: threading.Event) -> tuple[list, list]:
-	if path.suffix.lower() != ".obj" or not path.is_file() or path.stat().st_size > 16000000:
-		raise ValueError("Choose a Wavefront OBJ file up to 16 MB.")
+	if path.suffix.lower() != ".obj" or not path.is_file():
+		raise ValueError("Choose a Wavefront OBJ file.")
 
 	vertices: list = []
 	faces: list = []
@@ -12,9 +12,6 @@ def readMesh(path: Path, stop: threading.Event) -> tuple[list, list]:
 		for line in source:
 			if stop.is_set():
 				raise ValueError("Stopped.")
-
-			if len(line) > 65536:
-				raise ValueError("OBJ line exceeds 65536 characters.")
 
 			fields: list[str] = line.partition("#")[0].split()
 			if not fields:
@@ -40,9 +37,6 @@ def readMesh(path: Path, stop: threading.Event) -> tuple[list, list]:
 					face.append(index)
 
 				faces.append(tuple(face))
-
-			if len(vertices) > 200000 or len(faces) > 200000:
-				raise ValueError("Limit the OBJ to 200000 vertices and 200000 triangles.")
 
 	if not faces:
 		raise ValueError("No OBJ triangles found.")

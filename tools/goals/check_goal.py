@@ -10,4 +10,4 @@ PARAMETERS: dict = {
 
 def run(path: Path, args: dict, stop: threading.Event, snapshots: dict[Path, bytes]) -> str:
 	goal = args["_goal"]
-	return json.dumps({"criteria": goal.criteria, "progress": goal.note, "turn": goal.iteration, "check": goal.source, "evidence": goal.evidence[:1600], "can_retry": bool(goal.failed)}, ensure_ascii=False)
+	return json.dumps({"criteria": goal.criteria, "progress": goal.note, "turn": goal.iteration, "check": goal.source, "evidence": goal.evidence, "can_retry": bool(goal.failed)}, ensure_ascii=False)

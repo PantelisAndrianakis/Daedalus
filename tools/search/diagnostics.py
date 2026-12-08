@@ -20,8 +20,8 @@ def run(path: Path, args: dict, stop: threading.Event, snapshots: dict[Path, byt
 	if not args.get("compile"):
 		return inspectSource(NAME, path, args, stop)
 
-	if not path.is_file() or path.stat().st_size > 1000000 or path.suffix.lower() not in (".py", ".java"):
-		raise ValueError("Select one Python or Java source file up to 1 MB.")
+	if not path.is_file() or path.suffix.lower() not in (".py", ".java"):
+		raise ValueError("Select one Python or Java source file.")
 
 	with tempfile.TemporaryDirectory(prefix="daedalus-check-") as folder:
 		if path.suffix.lower() == ".java":
@@ -48,4 +48,4 @@ def run(path: Path, args: dict, stop: threading.Event, snapshots: dict[Path, byt
 						raise ValueError("Compiler timed out.")
 
 				output.seek(0)
-				return f"Compiler exit {process.returncode}\n" + output.read(12000).decode("utf-8", "replace")
+				return f"Compiler exit {process.returncode}\n" + output.read().decode("utf-8", "replace")

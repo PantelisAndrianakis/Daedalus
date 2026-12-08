@@ -19,8 +19,8 @@ def run(path: Path, args: dict, stop: threading.Event, snapshots: dict[Path, byt
 		return pack(path, columns, stop, False)
 
 	rows: int = args.get("rows", 0)
-	if args["action"] != "split" or min(columns, rows) < 1 or columns * rows > 1024:
-		raise ValueError("Use split with positive rows and columns for up to 1024 frames.")
+	if args["action"] != "split" or min(columns, rows) < 1:
+		raise ValueError("Use split with positive rows and columns.")
 
 	image: Image.Image = readImage(path)
 	if image.width % columns or image.height % rows:

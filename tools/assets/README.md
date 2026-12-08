@@ -9,7 +9,7 @@ Restart Daedalus after installing the tools. Use absolute resolved paths. Daedal
 - `image_resize` writes `_resized.png`. `remove_background` writes `_keyed.png` using a hex color and per-channel tolerance.
 - `texture_inspect` reports decoded dimensions and alpha. `asset_audit` checks immediate image files for unreadable data, duplicate bytes and non-power-of-two dimensions. Supply expected filenames in `references`, one per line, to flag missing and unreferenced images. It returns up to 100 issues.
 
-Pillow reads the first frame of PNG, JPEG, BMP, GIF and WebP files up to 32 MB and 24 megapixels. Sheets and audits accept up to 1024 images.
+Pillow reads the first frame of PNG, JPEG, BMP, GIF and WebP files.
 
 ## Geometry
 
@@ -17,4 +17,4 @@ Use triangulated Wavefront OBJ files with vertices before faces. `mesh_analyze` 
 
 ## Levels
 
-`tilemap_create` takes a JSON string such as `[[0,1],[0,0]]` and an unused JSON path. `level_validate` checks rectangular grids up to 512 by 512 with IDs from 0 to 65535. Use JSON strings for `spawn` and `objectives` to check a starting tile and reachable goals, for example `[0,0]` and `[[1,2],[3,4]]`. `pathfinding_test` treats zero as open and searches four directions from zero-based top-left coordinates. It returns the full step count and up to 256 route points. `terrain_generate` writes a seeded 8-bit grayscale PNG heightmap at the requested path.
+`tilemap_create` takes a JSON string such as `[[0,1],[0,0]]` and an unused JSON path. `level_validate` checks rectangular grids with IDs from 0 to 65535. Use JSON strings for `spawn` and `objectives` to check a starting tile and reachable goals, for example `[0,0]` and `[[1,2],[3,4]]`. `pathfinding_test` treats zero as open and searches four directions from zero-based top-left coordinates. It returns the full step count and up to 256 route points. `terrain_generate` writes a seeded 8-bit grayscale PNG heightmap at the requested path.

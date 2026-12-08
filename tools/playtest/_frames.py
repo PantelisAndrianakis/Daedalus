@@ -8,9 +8,9 @@ from PIL import Image, ImageChops, ImageGrab, ImageStat
 
 from ..coding_tools import scratchFolder
 
-def bounded(value: int, low: int, high: int) -> int:
+def bounded(value: int, low: int, high: float = float("inf")) -> int:
 	if type(value) is not int or not low <= value <= high:
-		raise ValueError(f"Expected an integer between {low} and {high}.")
+		raise ValueError(f"Expected an integer of at least {low}." if high == float("inf") else f"Expected an integer between {low} and {high}.")
 	return value
 
 def wait(args: dict, stop: threading.Event, deadline: float) -> None:
@@ -27,7 +27,7 @@ def frame(args: dict, stop: threading.Event) -> Image.Image:
 
 	hwnd: int = args["_desktop"].window(args, stop, True)
 	_, _, width, height = win32gui.GetClientRect(hwnd)
-	bounded(width * height, 1, 24000000)
+	bounded(width * height, 1)
 	image: Image.Image = ImageGrab.grab(window=hwnd)
 	args["_desktop"].window(args, stop, True)
 	if image.size != (width, height) or image.getbbox() is None:

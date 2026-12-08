@@ -23,11 +23,11 @@ def _worker(queue: Queue) -> None:
 	driver: Playwright | None = None
 	browser: Browser | None = None
 	page: Page | None = None
-	console: deque[str] = deque(maxlen=100)
-	network: deque[str] = deque(maxlen=100)
+	console: deque[str] = deque()
+	network: deque[str] = deque()
 
 	def message(event: ConsoleMessage) -> None:
-		console.append(event.type + ": " + redact(event.text[:1000]))
+		console.append(event.type + ": " + redact(event.text))
 
 	def response(event: Response) -> None:
 		request: Request = event.request
@@ -139,11 +139,7 @@ def _worker(queue: Queue) -> None:
 							}
 
 							const label = item.getAttribute('aria-label') || item.placeholder || item.innerText || item.name || '';
-							controls.push(selector.slice(0, 300) + ' ' + label.slice(0, 80));
-							if (controls.length >= 30)
-							{
-								break;
-							}
+							controls.push(selector + ' ' + label);
 						}
 
 						return controls.join('\n') + '\n' + document.body.innerText.slice(0, 5000);
@@ -170,7 +166,7 @@ def _worker(queue: Queue) -> None:
 				else:
 					page.wait_for_timeout(50)
 					events: deque[str] = console if name == "browser_console" else network
-					output = "\n".join(events)[-8000:] or "No events."
+					output = "\n".join(events) or "No events."
 
 				if stop.is_set():
 					raise Cancelled("Stopped.")

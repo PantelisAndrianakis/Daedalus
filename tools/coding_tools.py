@@ -173,9 +173,7 @@ def findTools(query: str, goalMode: bool = False, desktop: bool = False) -> list
 		selected = [name for name in selected if name not in DESKTOP]
 	if not selected:
 		raise ValueError(CATALOG if desktop else CATALOG_NO_DESKTOP)
-	if len(terms) == 1 and terms[0] in ("git", "game", "assets", "playtest", "performance", "books", "network", "svn"):
-		return selected
-	return selected[:8]
+	return selected
 
 def recordResult(call: dict, result: str, active: set[str], reads: dict, entry: dict, field: str) -> None:
 	if result.startswith("Tool failed:"):
@@ -433,8 +431,8 @@ def _execute(call: dict, approve: Callable[[str, str], bool], stop: threading.Ev
 		raise ValueError("Expected a regular file.")
 
 	if name in ("read_file", "edit_file", "apply_patch", "apply_diff", "create_diff"):
-		if not path.is_file() or path.stat().st_size > 2000000:
-			raise ValueError("Expected a regular text file up to 2 MB.")
+		if not path.is_file():
+			raise ValueError("Expected a regular text file.")
 
 	if name in ("run_background", "task_output", "stop_task", "monitor_task"):
 		args["_session"] = session

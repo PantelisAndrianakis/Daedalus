@@ -2,7 +2,7 @@ import threading
 from pathlib import Path
 
 NAME: str = "level_validate"
-DESCRIPTION: str = "Validate a rectangular JSON grid of integer tile IDs from 0 to 65535, up to 512 by 512."
+DESCRIPTION: str = "Validate a rectangular JSON grid of integer tile IDs from 0 to 65535."
 PARAMETERS: dict = {
 	"path": ("string", "Absolute JSON grid file"),
 	"spawn": ("string?", "JSON [x,y] start on a zero tile"),

@@ -9,18 +9,16 @@ DESCRIPTION: str = "Locate repeated blocks of consecutive lines ignoring leading
 PARAMETERS: dict = {
 	"path": ("string", "Absolute source file or directory"),
 	"pattern": ("string?", "Optional source glob, default *"),
-	"lines": ("integer?", "Minimum block length, 2 to 50, default 6"),
+	"lines": ("integer?", "Minimum block length, 2 or more, default 6"),
 }
 
 def run(path: Path, args: dict, stop: threading.Event, snapshots: dict[Path, bytes]) -> str:
 	count: int = args.get("lines", 6)
-	if not 2 <= count <= 50:
-		raise ValueError("Choose 2 to 50 lines.")
+	if count < 2:
+		raise ValueError("Choose 2 or more lines.")
 	seen: dict[bytes, tuple[Path, int]] = {}
 	output: list[str] = []
 	for file in files(path, stop, args.get("pattern", "*")):
-		if file.stat().st_size > 2000000:
-			continue
 		try:
 			text: str = file.read_text(encoding="utf-8-sig")
 		except UnicodeError:
@@ -30,8 +28,6 @@ def run(path: Path, args: dict, stop: threading.Event, snapshots: dict[Path, byt
 		lines: list[str] = [line.strip() for line in text.splitlines()]
 		nextLine: int = 0
 		for index in range(len(lines) - count + 1):
-			if len(seen) >= 200000 or len(output) >= 100:
-				return "\n".join(output) + "\n[scan truncated]"
 			if index < nextLine or not lines[index]:
 				continue
 			block: list[str] = lines[index:index + count]

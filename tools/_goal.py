@@ -39,7 +39,7 @@ class Goal:
 		self.gate()
 		self.iteration += 1
 		state: dict = self.snapshot()
-		state["objective"] = self.objective[:1200]
+		state["objective"] = self.objective
 		state["last_check"] = self.source
 		state["recent_results"] = self.summary
 		state["replies_without_tools"] = self.noAction
@@ -127,4 +127,4 @@ class Goal:
 		self.failures = 0
 		if name in ("run_command", "build_project", "run_tests", "task_output", "verify_ui", "wait_for", "inspect_window", "list_windows", "read_file", "list_directory", "search_files", "glob_files", "grep", "git_status", "git_diff", "git_log", "svn_status", "svn_info", "svn_diff", "svn_log", "svn_compare", "svn_show", "svn_blame", "diagnostics", "read_symbol", "file_outline", "find_definition", "find_callers", "find_references", "project_map", "web_fetch", "web_search", "read_pdf", "read_image", "screenshot", "game_build", "game_playtest", "record_gameplay", "capture_frames", "compare_screenshots", "detect_stuck", "physics_test", "collision_test", "level_validate", "pathfinding_test", "scene_inspect", "fps_monitor", "memory_monitor", "gpu_monitor", "performance_report", "asset_audit", "texture_inspect", "mesh_analyze", "navmesh_inspect"):
 			self.source = name
-			self.evidence = result[:8000]
+			self.evidence = result

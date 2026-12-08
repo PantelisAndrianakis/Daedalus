@@ -18,9 +18,6 @@ def run(path: Path, args: dict, stop: threading.Event, snapshots: dict[Path, byt
 		if file.suffix not in (".py", ".java"):
 			continue
 		label: str = str(file.relative_to(path)) if file != path else file.name
-		if file.stat().st_size > 2000000:
-			output.append(f"{label}: skipped file over 2 MB")
-			continue
 		try:
 			text: str = file.read_text(encoding="utf-8-sig")
 			if file.suffix == ".py":
@@ -42,9 +39,4 @@ def run(path: Path, args: dict, stop: threading.Event, snapshots: dict[Path, byt
 						output.append(f"{label} {match[2]} {match[3]} {match[4].strip()}")
 		except (SyntaxError, UnicodeError) as error:
 			output.append(f"{label}: {error}")
-		if len(output) >= 500:
-			break
-	result: str = "\n".join(output)
-	if len(result) > 24000 or len(output) >= 500:
-		return result[:24000] + "\n[graph truncated]"
-	return result or "No dependencies found."
+	return "\n".join(output) or "No dependencies found."

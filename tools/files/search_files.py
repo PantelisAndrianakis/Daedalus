@@ -1,5 +1,4 @@
 import os
-import time
 import threading
 from pathlib import Path
 
@@ -17,24 +16,18 @@ def run(path: Path, args: dict, stop: threading.Event, snapshots: dict[Path, byt
 		raise ValueError("Directory does not exist.")
 
 	hits: list[str] = []
-	deadline: float = time.monotonic() + 15
 	for folder, dirs, files in os.walk(path):
 		dirs[:] = [entry for entry in dirs if entry not in (".git", ".svn", "node_modules", ".venv", "__pycache__") and Path(folder, entry).resolve() == Path(folder, entry)]
 		for filename in files:
 			if stop.is_set():
 				raise Cancelled("Stopped.")
-			if time.monotonic() >= deadline or len(hits) >= 50:
-				return "\n".join(hits) + "\n[search limit reached]"
-
 			file: Path = Path(folder, filename)
 			try:
-				if file.resolve() != file or not file.is_file() or file.stat().st_size > 1000000:
+				if file.resolve() != file or not file.is_file():
 					continue
 				for number, line in enumerate(file.read_text(encoding="utf-8").splitlines(), 1):
 					if args["query"] in line:
-						hits.append(f"{file.relative_to(path)}:{number}: {line[:200]}")
-						if len(hits) >= 50:
-							break
+						hits.append(f"{file.relative_to(path)}:{number}: {line}")
 			except (OSError, UnicodeError):
 				continue
 

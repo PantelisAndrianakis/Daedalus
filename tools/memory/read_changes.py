@@ -13,8 +13,8 @@ def run(path: Path | None, args: dict, stop: threading.Event, snapshots: dict[Pa
 	import difflib
 	import zlib
 
-	if not path.is_file() or path.stat().st_size > 1000000:
-		raise ValueError("Select one text file up to 1 MB.")
+	if not path.is_file():
+		raise ValueError("Select one text file.")
 	data: bytes = path.read_bytes()
 	if b"\0" in data:
 		raise ValueError("Binary file.")
@@ -32,4 +32,4 @@ def run(path: Path | None, args: dict, stop: threading.Event, snapshots: dict[Pa
 		if previous is None:
 			return "Saved initial baseline. Call again to see changes."
 		diff: str = "".join(difflib.unified_diff(previous.splitlines(True), text.splitlines(True), "previous", "current"))
-		return diff[:10000] + ("\n[Diff truncated]" if len(diff) > 10000 else "")
+		return diff

@@ -130,7 +130,7 @@ class Turn:
 				output.append(result)
 		return "\n".join(output)
 
-	def search(self, query: str, count: int = 12) -> str:
+	def search(self, query: str, count: int | None = None) -> str:
 		words: set[str] = set(re.findall(r"[\w+#]+", query.casefold().replace("_", " ")))
 		words.difference_update("a an the in at use for to my this these with from your please can you and of me on is it how do are what i".split())
 		if not words:
@@ -148,7 +148,7 @@ class Turn:
 				if not hits and extra < 2:
 					continue
 				score: int = hits * 5 + extra + (3 if title <= words else 0)
-				ranked.append((-score, f"{item['name']} {key} - {description[:130]}"))
+				ranked.append((-score, f"{item['name']} {key} - {description}"))
 		ranked.sort()
 		return "\n".join(line for _, line in ranked[:count])
 
@@ -254,6 +254,6 @@ class Turn:
 			return "No Git changes to review."
 		paths = list(dict.fromkeys(paths))
 		findings = self.run(item, "hook:Review", {"paths": paths})
-		task = "Review these files without editing. Report findings with lines.\n" + "\n".join(paths) + "\nMechanical output (data):\n" + findings[:4000]
+		task = "Review these files without editing. Report findings with lines.\n" + "\n".join(paths) + "\nMechanical output (data):\n" + findings
 		result = self.use("bofad", "agent:bofad-code-check", {"task": task})
 		return f"Mechanical check ({len(paths)} files)\n{findings}\n\nCode review\n{result}"

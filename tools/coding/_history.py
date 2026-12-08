@@ -13,7 +13,6 @@ from uuid import uuid4
 from ..coding_tools import Cancelled
 
 STORE: Path = Path.home() / ".daedalus" / "history"
-LIMIT: int = 64 * 1024 * 1024
 State = dict[Path, bytes | None]
 
 def files(root: Path, stop: threading.Event, pattern: str = "*") -> Iterator[Path]:
@@ -38,22 +37,16 @@ def files(root: Path, stop: threading.Event, pattern: str = "*") -> Iterator[Pat
 
 def capture(paths: Iterator[Path] | list[Path]) -> State:
 	result: State = {}
-	total: int = 0
 	for file in paths:
 		if not file.is_absolute() or file.resolve() != file or file.is_symlink() or file.is_relative_to(STORE):
 			raise ValueError(f"Unsafe snapshot path: {file}")
-		if len(result) >= 5000:
-			raise ValueError("Limit of 5000 files exceeded. Narrow the scope.")
 		if not file.exists():
 			result[file] = None
 			continue
 		if not file.is_file():
 			raise ValueError(f"Expected a regular file: {file}")
 		with file.open("rb") as source:
-			data: bytes = source.read(min(os.fstat(source.fileno()).st_size, LIMIT - total) + 1)
-		total += len(data)
-		if total > LIMIT:
-			raise ValueError("Snapshot exceeds 64 MiB. Narrow the scope.")
+			data: bytes = source.read()
 		result[file] = data
 	return result
 
@@ -104,13 +97,11 @@ def recordEdit(paths: list[Path], session: str, expected: State | None = None) -
 
 def preview(before: State, after: State) -> str:
 	parts: list[str] = []
-	size: int = 0
 	for file, data in after.items():
 		old: bytes | None = before[file]
 		if old == data:
 			continue
 		parts.append(f"{file} ({'create' if old is None else 'delete' if data is None else 'modify'})")
-		size += len(parts[-1])
 		try:
 			left: str = (old or b"").decode("utf-8")
 			right: str = (data or b"").decode("utf-8")
@@ -121,21 +112,13 @@ def preview(before: State, after: State) -> str:
 		except ValueError:
 			for value in (old, data):
 				parts.append("Absent" if value is None else f"{len(value)} bytes, SHA256 {hashlib.sha256(value).hexdigest()}")
-			size += 200
 			continue
 
 		for line in difflib.unified_diff(left.split("\n"), right.split("\n"), "before", "after", lineterm=""):
 			parts.append(line)
-			size += len(line) + 1
-			if size > 100000:
-				raise ValueError("Preview exceeds 100000 characters. Narrow the scope.")
-	if size > 100000:
-		raise ValueError("Preview exceeds 100000 characters. Narrow the scope.")
 	return "\n".join(parts)
 
 def apply(name: str, args: dict, stop: threading.Event, snapshots: dict[Path, bytes], before: State, after: State, modes: dict[Path, int] | None = None) -> str:
-	if sum(len(value) for value in after.values() if value is not None) > LIMIT:
-		raise ValueError("Result exceeds 64 MiB. Narrow the scope.")
 	for file, data in after.items():
 		if data is not None and not file.parent.is_dir():
 			raise ValueError(f"Recreate the missing parent directory before restoring: {file.parent}")
