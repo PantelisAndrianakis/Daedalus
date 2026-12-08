@@ -41,7 +41,7 @@ More in the [tools guide](tools/README.md), the [coding and recovery guide](tool
 - **Image** - MOSS-Image uncensored (about 16 GB, the default with a 12 GB GPU) or FLUX.2 klein 4B (about 9 GB).
 - **Video** - MiniMax H3 uncensored with sound (about 32 GB, the default with a 20 GB GPU and 40 GB of RAM) or Wan 2.2 TI2V 5B (about 11 GB). The MiniMax H3 Community License does not cover the European Union, the United Kingdom, South Korea or the United States.
 
-A video can start from an image. The chat model is unloaded while media is made. Results are saved in `generated/`; select a video's first frame to play it. `convert_file` changes image, video and audio formats, the last two with ffmpeg. The microphone button installs faster-whisper and a 145 MB speech model on first use.
+An image can start from a pasted or saved picture. A video can be any length (made in 5 second parts joined into one file), start from an image, continue from the last frame of another video, get its picture made for a sound or music file, or redraw a video; the last two need MiniMax H3. Give a region (x,y,width,height) to correct only that box of an image or video, such as a hand or a face; the rest stays exactly as it was. `join_videos` puts videos end to end and `extract_frame` saves a frame as an image. The chat model is unloaded while media is made. Results are saved in `generated/`; select a video's first frame to play it. `convert_file` changes image, video and audio formats, the last two with ffmpeg. The microphone button installs faster-whisper and a 145 MB speech model on first use.
 
 ![Daedalus waxing feathers at his workbench by candlelight, among gears and sketches, drawn by generate_image with MOSS-Image uncensored](media/daedalus-workshop.jpg)
 

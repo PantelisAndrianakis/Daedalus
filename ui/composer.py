@@ -827,7 +827,7 @@ class Composer:
 				self.view.insert("end", "\n", ("user",))
 				self.resizeBubbles(bubble)
 			return
-		live: bool = self.chatBusy and message is self.current["messages"][-1]
+		live: bool = self.chatBusy and message is self.busyChat["messages"][-1]
 		grouped: bool = live or bool(message.get("actions")) or bool(self.showThinking.get() and message.get("reasoning"))
 		if message.get("plan"):
 			self.showPlan(message)
@@ -876,7 +876,7 @@ class Composer:
 		parts: list[str] = [label]
 		if count:
 			parts.append(f"{count} event" if count == 1 else f"{count} events")
-		if self.chatBusy and message is self.current["messages"][-1]:
+		if self.chatBusy and message is self.busyChat["messages"][-1]:
 			parts.append("Working...")
 		else:
 			duration = re.search(r"(\d+(?:\.\d+)? s)$", message.get("stats", ""))

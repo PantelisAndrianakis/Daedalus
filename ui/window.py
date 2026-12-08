@@ -66,6 +66,8 @@ class Launcher(Theme, Dialogs, Sidebar, Composer, SettingsPanel, ConversationSto
 		self.goal: Goal | None = None
 		self.goalArmed: bool = False
 		self.chatBusy: bool = False
+		# The conversation the running reply belongs to; others can be viewed meanwhile.
+		self.busyChat: dict | None = None
 		self.desktop: _desktop.Grant | None = None
 		self.team: Team | None = None
 		self.autonomous: bool = self.settings["autonomous"] is True
@@ -175,6 +177,7 @@ class Launcher(Theme, Dialogs, Sidebar, Composer, SettingsPanel, ConversationSto
 		_logs.maintain()
 		if _logs.warning:
 			self.showChatStatus(_logs.warning)
+		self.refreshAges()
 		self.root.after(60000, self.maintainLogs)
 
 	def pump(self) -> None:
@@ -227,10 +230,10 @@ class Launcher(Theme, Dialogs, Sidebar, Composer, SettingsPanel, ConversationSto
 					self.saveMemory(self.chatPath(chat["id"]).parent.name)
 			elif kind == "goal_checkpoint":
 				chatId, state = value
-				if self.goal and self.goal.session == chatId:
-					self.current["goal"] = state
+				if self.goal and self.goal.session == chatId and self.busyChat is not None:
+					self.busyChat["goal"] = state
 					try:
-						self.saveConversation(self.current)
+						self.saveConversation(self.busyChat)
 					except OSError:
 						self.goal.reason = "Could not save checkpoint. Check disk space and permissions."
 						self.stopGenerating()
@@ -308,9 +311,9 @@ class Launcher(Theme, Dialogs, Sidebar, Composer, SettingsPanel, ConversationSto
 			try:
 				self.disableDesktop()
 				self.stopGenerating()
-				if self.goal and not self.goal.answer:
-					self.current["goal"] = self.goal.snapshot()
-					self.saveConversation(self.current)
+				if self.goal and not self.goal.answer and self.busyChat is not None:
+					self.busyChat["goal"] = self.goal.snapshot()
+					self.saveConversation(self.busyChat)
 				_jobs.shutdown()
 				browser = sys.modules.get("tools.browser._session")
 				if browser is not None:

@@ -14,6 +14,17 @@ from chat.memory import moveFacts
 from core.config import CONV_DIR, UI_FONT, validComponent, writeJson
 from ui.theme import EDGE, MUTED, SHELL, TEXT, roundedPanel
 
+def chatAge(conversation: dict) -> str:
+	"""Time since the chat last changed, as 5s, 3m, 2h, 4d or 1mo."""
+	try:
+		elapsed: int = int((datetime.now() - datetime.fromisoformat(conversation["updated"])).total_seconds())
+	except (KeyError, ValueError, TypeError):
+		return ""
+	for seconds, unit in ((2592000, "mo"), (86400, "d"), (3600, "h"), (60, "m"), (1, "s")):
+		if elapsed >= seconds:
+			return f"{elapsed // seconds}{unit}"
+	return ""
+
 class Sidebar:
 	def buildSidebar(self, tab: ttk.Frame, panes: ttk.PanedWindow) -> None:
 		sidebar: ttk.Frame = ttk.Frame(panes, padding=(9, 2, 8, 0))
@@ -244,7 +255,7 @@ class Sidebar:
 				self.chatList.selection_set(row)
 			return "break"
 
-		if row.startswith("chat:") and not self.chatBusy:
+		if row.startswith("chat:"):
 			self.chatList.focus_set()
 			self.dragRow = row
 			self.dragStart = (event.x, event.y)
@@ -306,7 +317,7 @@ class Sidebar:
 		tree.configure(cursor="")
 		if target:
 			tree.item(target, tags=("folder",))
-		if event and not self.chatBusy:
+		if event:
 			if target:
 				self.moveChat(source[5:], target[6:])
 			elif click and tree.identify_row(event.y) == source:
@@ -342,16 +353,7 @@ class Sidebar:
 				parents[member] = row
 
 		for conversation in self.conversations:
-			age: str = ""
-			try:
-				elapsed: int = int((datetime.now() - datetime.fromisoformat(conversation["updated"])).total_seconds())
-				for seconds, unit in ((2592000, "mo"), (86400, "d"), (3600, "h"), (60, "m"), (1, "s")):
-					if elapsed >= seconds:
-						age = f"{elapsed // seconds}{unit}"
-						break
-			except (KeyError, ValueError, TypeError):
-				pass
-
+			age: str = chatAge(conversation)
 			chatId: str = conversation["id"]
 			parent: str = parents.get(chatId, "group:")
 			row = "chat:" + chatId
@@ -362,6 +364,13 @@ class Sidebar:
 
 			if conversation is self.current:
 				self.chatList.selection_set(row)
+
+	def refreshAges(self) -> None:
+		"""Called every minute, so the ages beside chats keep counting while a long reply runs."""
+		for conversation in self.conversations:
+			row: str = "chat:" + conversation["id"]
+			if conversation["id"] not in self.unread and self.chatList.exists(row):
+				self.chatList.set(row, "age", chatAge(conversation))
 
 	def newChat(self, project: str = "") -> None:
 		if self.chatBusy:
@@ -375,9 +384,12 @@ class Sidebar:
 
 	def onSelectChat(self, _event: tk.Event | None) -> None:
 		selection: tuple = self.chatList.selection()
-		if not selection or self.chatBusy:
+		if not selection:
 			return
 		row: str = selection[0]
+		# While a reply runs, other chats can be read but not started or changed.
+		if self.chatBusy and not row.startswith("chat:"):
+			return
 		if row.startswith("group:"):
 			if self.pendingSend:
 				return
@@ -398,7 +410,8 @@ class Sidebar:
 
 		if self.current is not conversation:
 			self.current = conversation
-			self.restoreControls()
+			if not self.chatBusy:
+				self.restoreControls()
 		self.draftProject = ""
 		self.renderConversation()
 		self.markRead(_event)

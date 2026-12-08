@@ -354,9 +354,9 @@ def _execute(call: dict, approve: Callable[[str, str], bool], stop: threading.Ev
 	elif name == "remember":
 		detail += ("\n\nRemove this fact from project memory:\n" if args.get("forget") else "\n\nSave this fact to project memory. It is sent with every later request in this project:\n") + args["fact"]
 	elif name == "generate_image":
-		detail += f"\n\nDraw {args.get('count', 1)} image(s), {args.get('width', 1024)}x{args.get('height', 1024)}, on this computer. The local chat model is unloaded meanwhile:\n" + args["prompt"]
+		detail += f"\n\nDraw {args.get('count', 1)} image(s)" + (f", {args['width']}x{args['height']}" if "width" in args and "height" in args else "") + (f", redrawing {args.get('strength', 60)}% of {args['image']}" if args.get("image") else "") + (f" inside the box {args['region']}" if args.get("region") else "") + ", on this computer. The local chat model is unloaded meanwhile:\n" + args["prompt"]
 	elif name == "generate_video":
-		detail += f"\n\nMake a {args.get('seconds', 3)} second video" + (f", {args['width']}x{args['height']}" if "width" in args and "height" in args else "") + (f", starting from {args['image']}" if args.get("image") else "") + ", on this computer. This takes several minutes and the local chat model is unloaded meanwhile:\n" + args["prompt"]
+		detail += f"\n\nMake a {args.get('seconds', 3)} second video" + (f", {args['width']}x{args['height']}" if "width" in args and "height" in args else "") + (f", starting from {args['image']}" if args.get("image") else "") + (f", to the sound of {args['sound']}" if args.get("sound") else "") + (f", redrawing {args.get('strength', 30)}% of {args['video']}" if args.get("video") else "") + (f" inside the box {args['region']}" if args.get("region") else "") + ", on this computer. This takes several minutes and the local chat model is unloaded meanwhile:\n" + args["prompt"]
 	elif name == "create_tool":
 		detail = f"Create the tool {args['name']}" + (" (replacing your earlier version)" if args.get("replace") else "") + f"\n\nSaved as tools/custom/{args['name']}.py, it runs inside Daedalus with your account permissions in this and every later chat until you delete that file.\n\n" + args["code"]
 	elif name != "list_directory":
@@ -451,7 +451,7 @@ def _execute(call: dict, approve: Callable[[str, str], bool], stop: threading.Ev
 
 	if name in ("spawn_agent", "subagent") and args.get("writable"):
 		args["_worker"] = services["worker"]
-	if name in ("read_image", "subagent", "ask_user", "generate_image", "generate_video", "update_plan"):
+	if name in ("read_image", "subagent", "ask_user", "generate_image", "generate_video", "join_videos", "extract_frame", "update_plan"):
 		if not services or name not in services:
 			raise ValueError("This action requires an active chat.")
 		args["_service"] = services[name]

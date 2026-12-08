@@ -24,8 +24,15 @@ MODELS: dict[str, dict[str, dict]] = {kind: mediaModels(kind) for kind in AUTO}
 EXTENSION: dict[str, str] = {"image": ".png", "video": ".avi"}
 OUTPUT_DIR: Path = Path(HERE, "generated")
 WORKFLOW: str = "workflow.dgl"
-# Starts from the image in first_frame_path; video forks only.
+# Starts from the image in first_frame_path; image models also read strength, the share of it redrawn.
 WORKFLOW_IMAGE: str = "workflow-image.dgl"
+# Video forks that have them: makes the picture for the sound in sound_path (optionally from first_frame_path), and redraws the video in video_path to strength.
+WORKFLOW_SOUND: str = "workflow-sound.dgl"
+WORKFLOW_VIDEO: str = "workflow-video.dgl"
+# Tool inputs and the workflow variables that receive them.
+_INPUTS: dict[str, str] = {"image": "first_frame_path", "sound": "sound_path", "video": "video_path"}
+# ponytail: 5 s parts fit 24 GB at MiniMax H3's sizes; make it a models.json field if a model needs another length.
+SEGMENT_SECONDS: int = 5
 _COMPLETE: str = ".daedalus-complete"
 # A sampling bar reads "|=====>   | 3/30 - 1.23s/it"; loading bars count tensors in GB/s instead.
 _STEP: re.Pattern = re.compile(r"\|\s*(\d+)/(\d+)\s+-\s+[\d.]+(?:s/it|it/s)")
@@ -114,20 +121,61 @@ def download(kind: str, label: str, report: Callable[[int, int], None]) -> None:
 	downloads.hubDownload(model["repo"], report, revision=model["revision"], local_dir=str(target))
 	(target / _COMPLETE).touch()
 
+def longVideo(label: str, values: dict, stop: threading.Event, report: Callable[[str], None]) -> Path | None:
+	"""A video longer than one part, joined into one file. Each part starts from the last frame of the part before; with sound it takes its own stretch of the sound, and a redrawn video is cut into matching parts."""
+	from tools.media import _video
+
+	parts: list[Path] = []
+	left: int = values["seconds"]
+	count: int = -(-left // SEGMENT_SECONDS)
+	while left > 0:
+		report(f"{label}: part {len(parts) + 1} of {count}")
+		start: int = len(parts) * SEGMENT_SECONDS
+		part: dict = values | {"seconds": min(left, SEGMENT_SECONDS)}
+		if "video" in values:
+			part["video"] = str(_video.cut(Path(values["video"]), start, part["seconds"]))
+		elif parts:
+			part["image"] = str(_video.lastFrame(parts[-1]))
+		if "sound" in values:
+			part["sound_offset"] = start
+		made: Path | None = generate("video", label, part, stop, report)
+		if made is None:
+			return None
+		parts.append(made)
+		left -= SEGMENT_SECONDS
+	# Text parts repeat the last frame of the part before, so the join drops it; with sound or a redrawn video, dropping it would skip a frame's sound.
+	return _video.join(parts, "sound" not in values and "video" not in values)
+
 def generate(kind: str, label: str, values: dict, stop: threading.Event, report: Callable[[str], None]) -> Path | None:
 	"""Run the workflow of label with values as its DGL variables (prompt, seed, width, height; seconds becomes frames at the model's fps; image runs the image workflow from that first frame). The output file, or None when stopped."""
+	if kind == "video" and values.get("seconds", 0) > SEGMENT_SECONDS:
+		return longVideo(label, values, stop, report)
 	if "seconds" in values:
 		fps: int = MODELS[kind][label].get("fps", 16)
 		values = {key: value for key, value in values.items() if key != "seconds"} | {"frames": values["seconds"] * fps + 1, "fps": fps}
 	script: str = WORKFLOW
-	if "image" in values:
+	if "sound" in values:
+		script = WORKFLOW_SOUND
+		values = values | {"use_first_frame": "image" in values}
+	elif "video" in values:
+		from tools.media import _video
+
+		script = WORKFLOW_VIDEO
+		values = values | {"has_sound": _video.hasSound(Path(values["video"]))}
+	elif "image" in values:
 		script = WORKFLOW_IMAGE
-		values = {key: value for key, value in values.items() if key != "image"} | {"first_frame_path": values["image"]}
+	if not (folder(kind, label) / script).is_file():
+		raise ValueError(f"{label} has no {script}, so it cannot make this. Choose another model in Settings.")
+	# A correction redraws everything, then only region is kept from the result; the workflow never sees it.
+	region: tuple[int, int, int, int] | None = values.get("region")
+	source: str = values.get("video") or values.get("image") or ""
+	values = {_INPUTS.get(key, key): value for key, value in values.items() if key != "region"}
 	OUTPUT_DIR.mkdir(exist_ok=True)
 	path: Path = OUTPUT_DIR / f"{time.strftime('%Y%m%d-%H%M%S')}-{values['seed']}{EXTENSION[kind]}"
 	command: list[str] = [findCli(), "-M", "dgl", "--script", script]
 	for key, value in {**values, "output_path": str(path)}.items():
-		command += ["--dgl-arg", f"{key}={value}"]
+		# DGL booleans are lowercase.
+		command += ["--dgl-arg", f"{key}={str(value).lower() if isinstance(value, bool) else value}"]
 	tail: collections.deque = collections.deque(maxlen=12)
 	finished: threading.Event = threading.Event()
 	with _lock:
@@ -172,4 +220,8 @@ def generate(kind: str, label: str, values: dict, stop: threading.Event, report:
 		return None
 	if process.returncode or not path.is_file():
 		raise RuntimeError(f"stable-diffusion.cpp failed (exit {process.returncode}): " + " | ".join(tail))
+	if region:
+		from tools.media import _video
+
+		_video.keepOutside(Path(source), path, region)
 	return path

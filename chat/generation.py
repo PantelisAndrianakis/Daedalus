@@ -414,10 +414,10 @@ class ChatGeneration:
 		"""Stream a reply to the current conversation in a worker thread."""
 		_logs.record("daedalus", "Chat generation started")
 		self.chatBusy = True
-		self.chatList.state(["disabled"])
 		self.drawAction(self.actionHighlighted)
 		self.stopEvent.clear()
 		conversation: dict = self.current
+		self.busyChat = conversation
 		if (self.goalArmed or saved) and not _plugin_turn.direct(conversation["messages"][-1]["content"]):
 			objective: str = saved["objective"] if saved else conversation["messages"][-1]["content"]
 			self.goal = Goal(conversation["id"], objective, self.stopEvent, lambda state: self.events.put(("goal_checkpoint", (conversation["id"], state))), saved)
@@ -554,7 +554,8 @@ class ChatGeneration:
 					label: str | None = mediagen.choose(kind, self.settings[kind + "_model"], SYSTEM)
 					if label is None:
 						raise ValueError(f"{kind.capitalize()} generation is off or needs an NVIDIA GPU. See Settings, Local model, {kind.capitalize()} generation.")
-					if not mediagen.ready(kind, label, "image" in values):
+					# Parts after the first of a long video start from the last frame, so they need the image workflow too.
+					if not mediagen.ready(kind, label, "image" in values or values.get("seconds", 0) > mediagen.SEGMENT_SECONDS):
 						answer: queue.Queue = queue.Queue()
 						self.events.put(("media_setup", (kind, label, answer.put)))
 						completed: bool | None = None
@@ -581,20 +582,31 @@ class ChatGeneration:
 					paths: list[Path] = self.whileUnloaded(work)
 					for path in paths:
 						if kind == "image":
-							# The path rides along so "Open folder" selects the file in generated/.
-							self.events.put(("chat_delta", (session, "image_capture", ("data:image/png;base64," + base64.b64encode(path.read_bytes()).decode("ascii"), str(path)))))
+							showImage(path)
 						else:
-							try:
-								frame: bytes = _video.read(path, ["-frames:v", "1", "-f", "image2pipe", "-vcodec", "png", "-"])
-								# The chat shows the first frame with a play badge; selecting it plays the video.
-								self.events.put(("chat_delta", (session, "video_capture", ("data:image/png;base64," + base64.b64encode(_video.poster(frame)).decode("ascii"), str(path)))))
-							except ValueError:
-								pass  # ponytail: no ffmpeg, no first frame; the path is still in the tool result.
+							showVideo(path)
 					return paths
 
-				runtime["generate_image"] = lambda prompt, width, height, seed, count: generateMedia("image", {"prompt": prompt, "width": width, "height": height, "seed": seed}, count)
+				def showImage(path: Path) -> Path:
+					# The path rides along so "Open folder" selects the file in generated/.
+					self.events.put(("chat_delta", (session, "image_capture", ("data:image/png;base64," + base64.b64encode(path.read_bytes()).decode("ascii"), str(path)))))
+					return path
+
+				def showVideo(path: Path) -> Path:
+					try:
+						frame: bytes = _video.read(path, ["-frames:v", "1", "-f", "image2pipe", "-vcodec", "png", "-"])
+						# The chat shows the first frame with a play badge; selecting it plays the video.
+						self.events.put(("chat_delta", (session, "video_capture", ("data:image/png;base64," + base64.b64encode(_video.poster(frame)).decode("ascii"), str(path)))))
+					except ValueError:
+						pass  # ponytail: no ffmpeg, no first frame; the path is still in the tool result.
+					return path
+
+				runtime["generate_image"] = lambda prompt, width, height, seed, count, inputs: generateMedia("image", {"prompt": prompt, "width": width, "height": height, "seed": seed} | inputs, count)
+				runtime["join_videos"] = showVideo
+				runtime["extract_frame"] = showImage
 				# Sizes left out keep the workflow's own defaults; mediagen turns seconds into frames at the model's fps.
-				runtime["generate_video"] = lambda prompt, width, height, seconds, seed, image: generateMedia("video", {"prompt": prompt, "seed": seed, "seconds": seconds} | ({"width": width} if width else {}) | ({"height": height} if height else {}) | ({"image": image} if image else {}), 1)
+				# inputs holds the image, sound or video files the video starts from, and strength for a redraw.
+				runtime["generate_video"] = lambda prompt, width, height, seconds, seed, inputs: generateMedia("video", {"prompt": prompt, "seed": seed, "seconds": seconds} | ({"width": width} if width else {}) | ({"height": height} if height else {}) | inputs, 1)
 				requestText: str = history[-1]["content"]
 				command: str = _plugin_turn.direct(requestText)
 				if not command and not requestText.startswith("/"):
@@ -888,7 +900,6 @@ class ChatGeneration:
 		self.permissionButton.state(["!disabled"])
 		self.modelPicker.state(["!disabled"])
 		self.chatModelBox.state(["!disabled"])
-		self.chatList.state(["!disabled"])
 		self.drawAction(self.actionHighlighted)
 		conversation: dict | None = self.findConversation(value[0])
 		if conversation is None:
