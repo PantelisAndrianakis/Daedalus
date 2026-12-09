@@ -317,7 +317,7 @@ def _execute(call: dict, approve: Callable[[str, str], bool], stop: threading.Ev
 			raise Cancelled("Stopped.")
 		if not approve(name, f"MCP server {MCP[name][0]}, tool {MCP[name][1]}\n\n" + json.dumps(given, ensure_ascii=False, indent=2)):
 			raise Cancelled("Request declined. No further tools ran.")
-		answer: dict = json.loads(_mcp.request({"server": MCP[name][0], "tool": MCP[name][1], "arguments": json.dumps(given)}, stop))
+		answer: dict = json.loads(_mcp.request({"server": MCP[name][0], "tool": MCP[name][1], "arguments": json.dumps(given), "_session": session}, stop))
 		texts: list[str] = [item["text"] for item in answer.get("content") or [] if isinstance(item, dict) and item.get("type") == "text" and isinstance(item.get("text"), str)]
 		# Plain text when the server sent text, the raw reply otherwise (images, structured data).
 		return ("Tool failed: " if answer.get("isError") else "") + ("\n".join(texts) if texts else json.dumps(answer, ensure_ascii=False))
@@ -570,7 +570,7 @@ def _execute(call: dict, approve: Callable[[str, str], bool], stop: threading.Ev
 	program: CodeType = _PROGRAMS[name]
 	group: str = Path(program.co_filename).parent.name
 	package: str = __package__ if group == "tools" else f"{__package__}.{group}"
-	if group in ("coding", "browser", "memory", "agents", "game", "playtest", "svn"):
+	if group in ("coding", "browser", "memory", "agents", "game", "playtest", "svn", "mcp"):
 		args["_session"] = session
 	if group == "plugins":
 		if not services or not services.get("plugins"):

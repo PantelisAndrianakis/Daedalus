@@ -335,6 +335,10 @@ class Launcher(Theme, Dialogs, Sidebar, Composer, SettingsPanel, ConversationSto
 					self.busyChat["goal"] = self.goal.snapshot()
 					self.saveConversation(self.busyChat)
 				_jobs.shutdown()
+				# Loaded only once an MCP tool ran; its servers would otherwise outlive the window.
+				mcp = sys.modules.get("tools._mcp")
+				if mcp is not None:
+					mcp.shutdown()
 				browser = sys.modules.get("tools.browser._session")
 				if browser is not None:
 					browser.shutdown()
