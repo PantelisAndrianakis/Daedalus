@@ -403,7 +403,22 @@ class Composer:
 			self.view.tag_raise(tag)
 
 		composer: tk.Canvas = tk.Canvas(main, height=134, bg=WORKSPACE, highlightthickness=0)
-		composer.pack(fill="x", padx=16)
+		# The composer floats over the bottom of the transcript, which runs the full height behind it and shows on both sides.
+		composer.place(in_=viewFrame, relx=0.5, rely=1.0, anchor="s", y=-24, width=784)
+		viewFrame.bind("<Configure>", lambda event: composer.place_configure(width=max(1, min(784, event.width - 44))), add="+")
+		# Empty space under the last line, as tall as the composer, so the end of the chat scrolls clear of it.
+		self.view.tag_configure("tail")
+
+		def padTail(event: tk.Event) -> None:
+			if not self.view.edit_modified():
+				return
+			# Spacing counts only from a line's first character, so the tag covers the whole last line and nothing above it.
+			self.view.tag_remove("tail", "1.0", "end")
+			self.view.tag_add("tail", "end-1c linestart", "end")
+			self.view.edit_modified(False)
+
+		self.view.bind("<<Modified>>", padTail)
+		composer.bind("<Configure>", lambda event: self.view.tag_configure("tail", spacing3=event.height + 30), add="+")
 		context: tk.Frame = tk.Frame(composer, bg="#101014")
 		contextBox: int = composer.create_window(0, 24, window=context, height=26)
 		self.folderButton: tk.Button = tk.Button(context, command=lambda: self.editProject(self.folderProject), bg="#101014", fg=MUTED, disabledforeground=MUTED, activebackground=PANEL, activeforeground=TEXT, font=(UI_FONT, 9), bd=0, highlightthickness=0, anchor="e", padx=3, pady=2)
@@ -466,7 +481,7 @@ class Composer:
 				composer.coords(window, event.width // 2, y)
 				composer.itemconfigure(window, width=max(1, width - 38))
 
-		composer.bind("<Configure>", layoutComposer)
+		composer.bind("<Configure>", layoutComposer, add="+")
 		self.input: tk.Text = tk.Text(inputFrame, height=2, width=1, wrap="word", font=(UI_FONT, 11), bg=PANEL, fg=TEXT, insertbackground=TEXT, selectbackground="#364963", bd=0, padx=4, pady=5)
 		self.input.pack(fill="both", expand=True)
 		self.input.bind("<Return>", self.onEnter)
@@ -616,8 +631,9 @@ class Composer:
 		self.modelPicker.pack(side="right")
 		self.modelPicker.bind("<Down>", lambda event: self.modelPicker.invoke())
 		self.statusTimer: str | None = None
-		self.chatStatus: tk.Label = tk.Label(main, text="", width=1, height=1, bg=WORKSPACE, fg=MUTED, font=(UI_FONT, 9))
-		self.chatStatus.pack(fill="x", padx=12)
+		self.chatStatus: tk.Label = tk.Label(main, text="", height=1, bg=WORKSPACE, fg=MUTED, font=(UI_FONT, 9))
+		# Floats under the composer and is only as wide as its text, so the transcript shows around it and it vanishes when empty.
+		self.chatStatus.place(in_=viewFrame, relx=0.5, rely=1.0, anchor="s", y=-3)
 		# Shown only while something downloads.
 		self.chatProgress: ttk.Progressbar = ttk.Progressbar(main, maximum=1000)
 		try:
