@@ -23,6 +23,8 @@ Choose **New project** to group chats, and drag chats between projects. **Search
 
 > Inspect C:\Work\Example, find the test command and explain what it runs before changing anything.
 
+Or set a working folder on the project (right-click it, **Edit project**) so the agent starts there. An `AGENTS.md` file in that folder is read with every request: put build and test commands, conventions and things to avoid in it. It guides the agent but grants no permissions, and only its first 12,000 characters are used.
+
 - **Ask first** (default) - you approve each tool request, except ones that only read files (listing, reading and searching).
 - **Autonomous** - actions run without approval, including shell commands with your account permissions.
 - **Goal Mode** - keeps working across turns until the task is verified, blocked or stopped.
