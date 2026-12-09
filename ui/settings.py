@@ -161,6 +161,7 @@ class SettingsPanel:
 		self.autoStart: tk.BooleanVar = tk.BooleanVar(value=self.settings["auto_start"])
 		self.rememberChat: tk.BooleanVar = tk.BooleanVar(value=self.settings["remember_chat"])
 		self.autoUpdate: tk.BooleanVar = tk.BooleanVar(value=self.settings["auto_update"])
+		self.sandboxShell: tk.BooleanVar = tk.BooleanVar(value=self.settings["sandbox_shell"])
 
 		local: tk.Frame = pages["Local model"]
 		section(local, 0, "Model source")
@@ -272,6 +273,9 @@ class SettingsPanel:
 		field(generation, 5, "Top P", self.topP)
 		field(generation, 6, "Top K", self.topK)
 		field(generation, 7, "Min P", self.minP)
+		section(generation, 8, "Shell commands")
+		toggle(generation, 9, "Sandbox every shell command", self.sandboxShell)
+		tk.Label(generation, text="Commands can change files only in the working folder and the chat's temporary folder. Reading and the network stay open. Installs that write elsewhere fail. Cloud providers' own tools are not covered.", bg=WORKSPACE, fg=MUTED, font=(UI_FONT, 9), wraplength=410, justify="left").grid(row=10, column=0, columnspan=3, sticky="w")
 
 		cloud: tk.Frame = pages["Providers"]
 		section(cloud, 0, "Chat model")
@@ -538,6 +542,7 @@ class SettingsPanel:
 			"system_prompt": self.systemPrompt.get(),
 			"auto_start": self.autoStart.get(),
 			"auto_update": self.autoUpdate.get(),
+			"sandbox_shell": self.sandboxShell.get(),
 			"show_thinking": self.showThinking.get(),
 			"chat_model": self.chatModel.get(),
 			"cli_models": {tool: variable.get().strip() for tool, variable in self.cliModelVars.items()},

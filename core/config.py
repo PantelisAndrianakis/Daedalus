@@ -69,6 +69,7 @@ DEFAULTS: dict = {
 	"goal_enabled": False,
 	"last_chat": "",
 	"auto_update": True,
+	"sandbox_shell": False,
 	"show_thinking": True,
 	"chat_model": LOCAL_MODEL,
 	# Models offered in the chat per tool, comma separated; "default" is the tool's own default model.

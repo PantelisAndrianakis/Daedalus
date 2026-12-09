@@ -126,6 +126,8 @@ _discover()
 
 DESKTOP: set[str] = {"list_windows", "inspect_window", "close_window", "screenshot", "click", "type_text", "press_key", "scroll", "wait_for", "verify_ui", "hold_key", "input_sequence", "gamepad_input", "capture_frames", "detect_stuck", "record_gameplay", "game_playtest"}
 GOALS: set[str] = {"set_goal", "check_goal", "checkpoint", "wait", "retry", "finish_goal"}
+# Tools that run a shell command line.
+SHELLS: set[str] = {"run_command", "run_background", "run_sandboxed"}
 # Reviewed on every call, even under Autonomous (only Desktop Full control lifts it), and never offered "Always in this chat".
 ALWAYS_REVIEWED: set[str] = {"screenshot", "plugin_permission", "use_plugin", "delete_file", "mcp_list", "mcp_call", "browser_screenshot", "blender_script", "search_memory", "remember", "restore_snapshot", "undo_last_edit", "create_tool"}
 # Ask first runs these without a review when the target lies inside the chat's working folder: each is snapshotted, so undo_last_edit takes it back.
@@ -144,7 +146,7 @@ def editsWorkspace(name: str, target: str, workspace: str) -> bool:
 # Ask first runs these without a review: they only read local files and change nothing. Git and SVN readers stay out, a repository can configure filters that run programs.
 READ_ONLY: set[str] = {"list_directory", "read_file", "read_range", "grep", "glob_files", "search_files", "project_map", "file_outline", "read_symbol", "find_references", "find_definition", "find_callers", "tool_search"}
 # The media tools are always loaded: found only by name in the catalog, models asked for "a video" went reading files instead.
-CORE: set[str] = {"read_file", "list_directory", "search_files", "create_file", "edit_file", "run_command", "tool_search", "ask_user", "generate_image", "generate_video", "update_plan"}
+CORE: set[str] = {"read_file", "list_directory", "search_files", "create_file", "edit_file", "run_command", "run_sandboxed", "tool_search", "ask_user", "generate_image", "generate_video", "update_plan"}
 CATALOG: str = ""
 CATALOG_NO_DESKTOP: str = ""
 
@@ -248,7 +250,7 @@ def execute(call: dict, approve: Callable[[str, str], bool], stop: threading.Eve
 
 	if goal and name not in GOALS:
 		goal.observe(call, result)
-	if name in ("run_command", "run_tests", "build_project") and not result.startswith("Exit 0\n"):
+	if name in ("run_command", "run_sandboxed", "run_tests", "build_project") and not result.startswith("Exit 0\n"):
 		_logs.record(channel, name + " nonzero exit")
 	else:
 		_logs.record(channel, name + " completed")
@@ -289,11 +291,13 @@ def _execute(call: dict, approve: Callable[[str, str], bool], stop: threading.Ev
 	if name == "read_file" and args.get("line", 1) < 1:
 		raise ValueError("Invalid line number.")
 
-	if name in ("run_command", "run_background"):
+	if name in SHELLS:
 		working: str = args.get("path") or (services or {}).get("workspace", "")
 		args["path"] = working
 		if not working or Path(working).anchor == working and Path(working).is_absolute():
 			args["path"] = str(scratchFolder(session))
+		# Scratch folder for a sandboxed run, "" for a normal one. The sandbox setting forces every shell tool into it.
+		args["_sandbox"] = str(scratchFolder(session)) if name == "run_sandboxed" or (services or {}).get("sandbox") else ""
 
 	paths: list[Path] = []
 	for key in ("path", "destination") if name in ("move_file", "extract_archive") else ("path",):
@@ -314,8 +318,8 @@ def _execute(call: dict, approve: Callable[[str, str], bool], stop: threading.Ev
 		raise Cancelled("Stopped.")
 
 	detail: str = str(path) if path else SCHEMAS[name][0]
-	if name in ("run_command", "run_background"):
-		detail += f"\n\n{SHELL} runs with your account permissions, including access outside this directory and to the network.\n\n{args['command']}"
+	if name in SHELLS:
+		detail += f"\n\n{SHELL} runs " + ("sandboxed: it can change files only in this directory and the chat's temporary folder. It can still read other files and use the network." if args["_sandbox"] else "with your account permissions, including access outside this directory and to the network.") + f"\n\n{args['command']}"
 	elif name.startswith("svn_"):
 		detail += "\n\n" + SCHEMAS[name][0] + "\n" + json.dumps({key: value for key, value in args.items() if key != "path"}, ensure_ascii=False)
 	elif name in ("git_restore", "git_unstage", "git_revert", "git_checkpoint"):
@@ -424,7 +428,7 @@ def _execute(call: dict, approve: Callable[[str, str], bool], stop: threading.Ev
 	hookInput: dict = {}
 	notice: str = ""
 	if plugins:
-		if name in ("run_command", "run_background"):
+		if name in SHELLS:
 			toolName = "PowerShell" if WINDOWS else "Bash"
 		else:
 			toolName = {"write_file": "Write", "create_file": "Write", "edit_file": "Edit", "apply_patch": "MultiEdit", "apply_diff": "MultiEdit", "read_file": "Read", "use_plugin": "Skill", "search_files": "Grep", "glob_files": "Glob"}.get(name, name)
@@ -552,7 +556,7 @@ def _execute(call: dict, approve: Callable[[str, str], bool], stop: threading.Ev
 			if args.get("_changed"):
 				toolName = "Edit"
 				inputs = [dict(file_path=file.as_posix()) for file in args["_changed"]]
-			failed: bool = name in ("run_command", "run_tests", "build_project") and not result.startswith("Exit 0\n")
+			failed: bool = name in ("run_command", "run_sandboxed", "run_tests", "build_project") and not result.startswith("Exit 0\n")
 			for payload in inputs:
 				if failed:
 					feedback = plugins.hook("PostToolUseFailure", tool_name=toolName, tool_input=payload, error=result[:500])

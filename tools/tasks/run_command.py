@@ -5,6 +5,7 @@ import tempfile
 import threading
 from pathlib import Path
 
+from .. import _sandbox
 from ..coding_tools import Cancelled, WINDOWS
 
 NAME: str = "run_command"
@@ -16,10 +17,13 @@ PARAMETERS: dict = {
 
 def run(path: Path, args: dict, stop: threading.Event, snapshots: dict[Path, bytes]) -> str:
 	command: str = args["command"]
+	sandbox: str = args.get("_sandbox", "")
 	args: list[str] = ["/bin/sh", "-c", command]
 	if WINDOWS:
 		executable: Path = Path(os.environ["SystemRoot"], "System32", "WindowsPowerShell", "v1.0", "powershell.exe")
 		args = [str(executable), "-NoProfile", "-NonInteractive", "-Command", command]
+	if sandbox:
+		args = _sandbox.wrap(args, path, Path(sandbox))
 
 	with tempfile.TemporaryFile() as output:
 		process: subprocess.Popen = subprocess.Popen(args, cwd=path, stdin=subprocess.DEVNULL, stdout=output, stderr=subprocess.STDOUT, start_new_session=not WINDOWS, creationflags=subprocess.CREATE_NO_WINDOW if WINDOWS else 0)

@@ -455,7 +455,7 @@ class ChatGeneration:
 		team: Team = Team()
 		self.team = team
 		usage: Usage = Usage()
-		runtime: dict = {"usage": usage, "team": team, "tool_caps": getattr(self, "toolCapabilities", {}).copy(), "local_roles": model == LOCAL_MODEL and self.settings.get("local_roles", True)}
+		runtime: dict = {"sandbox": bool(self.settings.get("sandbox_shell")), "usage": usage, "team": team, "tool_caps": getattr(self, "toolCapabilities", {}).copy(), "local_roles": model == LOCAL_MODEL and self.settings.get("local_roles", True)}
 		reviewLock: threading.Lock = threading.Lock()
 		autonomous: bool = self.autonomous
 		def fullAccess() -> bool:
@@ -507,7 +507,7 @@ class ChatGeneration:
 
 		def review(name: str, detail: str) -> bool:
 			description: str = name.replace("_", " ").capitalize() + " · " + detail.splitlines()[0]
-			if name in ("run_command", "run_background"):
+			if name in coding_tools.SHELLS:
 				description += " · " + detail.split("\n\n", 2)[-1][:300]
 			fullControl: bool = _desktop.fullAccess(desktop, conversation["id"])
 			# Tools the user answered "Always in this chat" for; kept in memory only, so a restart asks again.

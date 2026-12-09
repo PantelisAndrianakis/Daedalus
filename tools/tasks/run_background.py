@@ -11,4 +11,4 @@ PARAMETERS: dict = {
 }
 
 def run(path: Path, args: dict, stop: threading.Event, snapshots: dict[Path, bytes]) -> str:
-	return start(args["_session"], path, args["command"])
+	return start(args["_session"], path, args["command"], args.get("_sandbox", ""))

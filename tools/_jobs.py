@@ -8,6 +8,7 @@ import time
 from collections.abc import Callable
 from pathlib import Path
 
+from . import _sandbox
 from .coding_tools import WINDOWS
 
 class _Job:
@@ -52,7 +53,7 @@ _lock: threading.Lock = threading.Lock()
 _jobs: dict[tuple[str, str], _Job] = {}
 _closed: bool = False
 
-def start(session: str, path: Path, command: str | list[str]) -> str:
+def start(session: str, path: Path, command: str | list[str], sandbox: str = "") -> str:
 	if not command or isinstance(command, str) and not command.strip():
 		raise ValueError("A command is required.")
 
@@ -61,6 +62,8 @@ def start(session: str, path: Path, command: str | list[str]) -> str:
 	if WINDOWS and not game:
 		executable: Path = Path(os.environ["SystemRoot"], "System32", "WindowsPowerShell", "v1.0", "powershell.exe")
 		arguments = [str(executable), "-NoProfile", "-NonInteractive", "-Command", command]
+	if sandbox:
+		arguments = _sandbox.wrap(arguments, path, Path(sandbox))
 
 	with _lock:
 		if _closed:
