@@ -1074,6 +1074,7 @@ class Composer:
 			line: str = " ".join(text.split())
 			tk.Label(row, text="Queued: " + (line[:89] + "…" if len(line) > 90 else line), bg=PANEL, fg=MUTED, font=(UI_FONT, 9), anchor="w").pack(side="left", fill="x", expand=True)
 			ttk.Button(row, text="✕", style="Tool.TButton", cursor="hand2", command=lambda index=index: self.dropQueued(index)).pack(side="right")
+			ttk.Button(row, text="✎ Edit", style="Tool.TButton", cursor="hand2", command=lambda index=index: self.editQueued(index)).pack(side="right")
 			ttk.Button(row, text="↑ Send now", style="Tool.TButton", cursor="hand2", command=lambda index=index: self.sendNow(index)).pack(side="right")
 		self.queueFrame.pack(side="top", fill="x", before=self.previews if self.previews.winfo_manager() else self.input)
 		self.queueFrame.update_idletasks()
@@ -1086,6 +1087,19 @@ class Composer:
 		if not queued:
 			self.current.pop("queued", None)
 		self.showQueue()
+
+	def editQueued(self, index: int) -> None:
+		"""Move this queued line back into the box to change it; sending it queues it again, after the others."""
+		queued: list[str] = self.current.get("queued", [])
+		if index >= len(queued):
+			return
+		if self.input.get("1.0", "end").strip():
+			self.showChatStatus("Send or clear your draft first, then edit.", transient=True)
+			return
+		self.input.replace("1.0", "end-1c", queued[index])
+		self.input.mark_set("insert", "end-1c")
+		self.dropQueued(index)
+		self.input.focus_set()
 
 	def sendNow(self, index: int) -> None:
 		"""Send this queued line at once, stopping the running reply first; the other lines stay queued."""

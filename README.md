@@ -30,7 +30,7 @@ Choose **New project** to group chats, and drag chats between projects. Give the
 
 These choices persist across chats and restarts. Cloud providers receive the file contents and tool results they work with.
 
-Messages sent while the agent works wait above the box. The agent reads them after its current tool step and changes course; a reply without tools gets them when it ends. Each waiting message has **Send now**, which stops the reply and sends just that one, and **✕** to drop it.
+Messages sent while the agent works wait above the box. The agent reads them after its current tool step and changes course; a reply without tools gets them when it ends. Each waiting message has **Send now**, which stops the reply and sends just that one, **Edit**, which moves it back into the box to change, and **✕** to drop it.
 
 Drop images, text PDFs, DOCX or UTF-8 files onto the chat to attach them. For large documents, give a path and ask for specific pages instead.
 
