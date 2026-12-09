@@ -1,6 +1,9 @@
 """Settings pages, model selection and provider configuration."""
 import json
+import re
+import shlex
 import shutil
+import subprocess
 import threading
 import tkinter as tk
 import webbrowser
@@ -8,7 +11,9 @@ from collections.abc import Callable
 from pathlib import Path
 from tkinter import ttk
 
-from tools import _logs, coding_tools
+from urllib.parse import urlsplit
+
+from tools import _logs, _mcp, coding_tools
 from core import mediagen, voice
 from core import server as localServer
 
@@ -102,7 +107,7 @@ class SettingsPanel:
 		for wheel in ("<MouseWheel>", "<Button-4>", "<Button-5>"):
 			root.bind(wheel, scrollSettings, add="+")
 
-		for title, icon in (("Local model", "◇"), ("Server", "▤"), ("Generation", "✦"), ("Providers", "◎"), ("System", "⚙")):
+		for title, icon in (("Local model", "◇"), ("Server", "▤"), ("Generation", "✦"), ("Providers", "◎"), ("MCP", "⇄"), ("System", "⚙")):
 			link: ttk.Button = ttk.Button(nav, text=f"{icon}    {title}", width=17, style="Section.TButton", cursor="hand2", command=lambda name=title: selectPage(name))
 			link.pack(fill="x", pady=2)
 			links[title] = link
@@ -312,6 +317,33 @@ class SettingsPanel:
 			ttk.Button(actions, text="Sign in", style="Action.TButton", command=lambda t=tool: self.cliAction([t] + CLI_LOGIN[t])).pack(side="right", padx=6)
 			ttk.Button(actions, text="Install", style="Action.TButton", command=lambda t=tool: self.cliAction(CLI_INSTALL[t])).pack(side="right")
 
+		mcp: tk.Frame = pages["MCP"]
+		section(mcp, 0, "Servers")
+		# One row per server in mcp.json, rebuilt by refreshMcp.
+		self.mcpRows: tk.Frame = tk.Frame(mcp, bg=WORKSPACE)
+		self.mcpRows.grid(row=1, column=0, columnspan=3, sticky="ew")
+		self.mcpRows.columnconfigure(1, weight=1)
+		self.mcpStatus: dict[str, str] = {}
+		# Name of the server loaded into the form, "" while adding a new one.
+		self.mcpEditing: str = ""
+		section(mcp, 2, "Add or change a server")
+		self.mcpName: tk.StringVar = tk.StringVar()
+		self.mcpTarget: tk.StringVar = tk.StringVar()
+		self.mcpArguments: tk.StringVar = tk.StringVar()
+		self.mcpToken: tk.StringVar = tk.StringVar()
+		field(mcp, 3, "Name", self.mcpName)
+		field(mcp, 4, "Program path or URL", self.mcpTarget)
+		field(mcp, 5, "Arguments (programs only)", self.mcpArguments)
+		field(mcp, 6, "Authorization header (URLs only)", self.mcpToken).configure(show="\u2022")
+		mcpActions: tk.Frame = tk.Frame(mcp, bg=WORKSPACE)
+		mcpActions.grid(row=7, column=1, columnspan=2, sticky="e", pady=8)
+		ttk.Button(mcpActions, text="Clear", style="Action.TButton", cursor="hand2", command=lambda: self.editMcp("")).pack(side="left", padx=(0, 8))
+		ttk.Button(mcpActions, text="Save server", style="Apply.TButton", cursor="hand2", command=self.saveMcp).pack(side="left")
+		self.mcpNote: tk.Label = tk.Label(mcp, text="", bg=WORKSPACE, fg="#e0a070", font=(UI_FONT, 9), wraplength=410, justify="left")
+		self.mcpNote.grid(row=8, column=0, columnspan=3, sticky="w")
+		tk.Label(mcp, text="A program needs its full path, for example C:/Python310/python.exe with the server script as an argument. A URL must be https; the Authorization value is usually \"Bearer\" and a token, kept as plain text in mcp.json in your home folder's .daedalus folder. Test starts the server and counts its tools. The next chat message asks once before loading them.", bg=WORKSPACE, fg=MUTED, font=(UI_FONT, 9), wraplength=410, justify="left").grid(row=9, column=0, columnspan=3, sticky="w", pady=(10, 0))
+		self.refreshMcp()
+
 		system: tk.Frame = pages["System"]
 		section(system, 0, "Startup and updates")
 		toggle(system, 1, "Start the server when Daedalus opens", self.autoStart)
@@ -340,6 +372,133 @@ class SettingsPanel:
 			self.write(errorMessage)
 
 		selectPage("Local model")
+
+	def readMcp(self) -> dict:
+		"""The whole mcp.json with a mcpServers object in it, {"mcpServers": {}} when there is no file. Raises ValueError when the file cannot be understood, so a save never overwrites it."""
+		config: Path = Path.home() / ".daedalus" / "mcp.json"
+		if not config.is_file():
+			return {"mcpServers": {}}
+		try:
+			document: object = json.loads(config.read_text(encoding="utf-8-sig"))
+		except (OSError, ValueError) as error:
+			raise ValueError(f"{config} is not readable JSON. Fix or delete it first.") from error
+		if not isinstance(document, dict) or not isinstance(document.setdefault("mcpServers", {}), dict):
+			raise ValueError(f"{config} has no mcpServers object. Fix or delete it first.")
+		return document
+
+	def writeMcp(self, document: dict) -> None:
+		config: Path = Path.home() / ".daedalus" / "mcp.json"
+		config.parent.mkdir(exist_ok=True)
+		config.write_text(json.dumps(document, indent="\t", ensure_ascii=False) + "\n", encoding="utf-8")
+
+	def refreshMcp(self) -> None:
+		"""Redraw the server list from mcp.json."""
+		for child in self.mcpRows.winfo_children():
+			child.destroy()
+		try:
+			servers: dict = self.readMcp()["mcpServers"]
+		except ValueError as error:
+			self.mcpNote.configure(text=str(error))
+			return
+		if not servers:
+			tk.Label(self.mcpRows, text="No servers yet.", bg=WORKSPACE, fg=MUTED, font=(UI_FONT, 9)).grid(row=0, column=0, sticky="w")
+		for row, (name, entry) in enumerate(servers.items()):
+			target: str = str(entry.get("url") or subprocess.list2cmdline([str(entry.get("command", "")), *[str(option) for option in entry.get("args") or []]])) if isinstance(entry, dict) else "Invalid entry"
+			if len(target) > 60:
+				target = target[:28] + "\u2026" + target[-31:]
+			tk.Label(self.mcpRows, text=name, bg=WORKSPACE, fg=TEXT, font=(UI_FONT, 10, "bold")).grid(row=row * 2, column=0, sticky="w", padx=(0, 12))
+			tk.Label(self.mcpRows, text=target, bg=WORKSPACE, fg="#c8c8d0", font=(UI_FONT, 9), anchor="w").grid(row=row * 2, column=1, sticky="ew")
+			for column, (label, action) in enumerate((("Test", self.testMcp), ("Edit", self.editMcp), ("Remove", self.removeMcp)), start=2):
+				ttk.Button(self.mcpRows, text=label, style="Tool.TButton", cursor="hand2", command=lambda action=action, name=name: action(name)).grid(row=row * 2, column=column, padx=(6, 0), pady=3)
+			tk.Label(self.mcpRows, text=self.mcpStatus.get(name, ""), bg=WORKSPACE, fg=MUTED, font=(UI_FONT, 9), anchor="w", wraplength=410, justify="left").grid(row=row * 2 + 1, column=0, columnspan=5, sticky="w")
+
+	def editMcp(self, name: str) -> None:
+		"""Load a server into the form, or empty the form for ""."""
+		entry: dict = {}
+		if name:
+			try:
+				entry = self.readMcp()["mcpServers"].get(name) or {}
+			except ValueError as error:
+				self.mcpNote.configure(text=str(error))
+				return
+		self.mcpEditing = name
+		self.mcpName.set(name)
+		self.mcpTarget.set(str(entry.get("url") or entry.get("command") or ""))
+		self.mcpArguments.set(subprocess.list2cmdline([str(option) for option in entry.get("args") or []]))
+		self.mcpToken.set(str((entry.get("headers") or {}).get("Authorization", "")))
+		self.mcpNote.configure(text="")
+
+	def saveMcp(self) -> None:
+		name: str = self.mcpName.get().strip()
+		target: str = self.mcpTarget.get().strip()
+		problem: str = ""
+		entry: dict = {}
+		try:
+			document: dict = self.readMcp()
+			servers: dict = document["mcpServers"]
+			if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9 _.-]{0,39}", name):
+				problem = "Give the server a short name of letters, digits, spaces, dots, dashes or underscores."
+			elif name != self.mcpEditing and name in servers:
+				problem = f"A server named {name} already exists. Use Edit to change it."
+			elif target.lower().startswith(("http://", "https://")):
+				host: str | None = urlsplit(target).hostname
+				if not host or (target.lower().startswith("http://") and host not in ("localhost", "127.0.0.1", "::1")):
+					problem = "Use an https URL. Plain http is accepted for localhost only."
+				# Other headers of an edited server stay; only Authorization is edited here.
+				headers: dict = {key: value for key, value in ((servers.get(self.mcpEditing) or {}).get("headers") or {}).items() if key != "Authorization"}
+				if self.mcpToken.get().strip():
+					headers["Authorization"] = self.mcpToken.get().strip()
+				entry = {"url": target} | ({"headers": headers} if headers else {})
+			elif not Path(target).is_absolute() or not Path(target).is_file():
+				problem = "Enter the full path of an existing program, or an https URL."
+			else:
+				# Backslashes are doubled first so Windows paths survive the quote-aware split.
+				entry = {"command": target, "args": shlex.split(self.mcpArguments.get().replace("\\", "\\\\"))}
+			if not problem:
+				if self.mcpEditing and self.mcpEditing != name:
+					self.mcpStatus.pop(self.mcpEditing, None)
+					# Rebuilt so a renamed server keeps its place in the list.
+					document["mcpServers"] = {(name if key == self.mcpEditing else key): value for key, value in servers.items()}
+				document["mcpServers"][name] = entry
+				self.writeMcp(document)
+		except (OSError, ValueError) as error:
+			problem = str(error)
+		if problem:
+			self.mcpNote.configure(text=problem)
+			return
+		self.mcpStatus[name] = "Saved. Press Test to check it."
+		self.editMcp("")
+		self.refreshMcp()
+
+	def removeMcp(self, name: str) -> None:
+		if not self.prompt("Remove MCP server", f"Remove {name} from mcp.json? Its tools leave the next chat message.", "Remove"):
+			return
+		try:
+			document: dict = self.readMcp()
+			document["mcpServers"].pop(name, None)
+			self.writeMcp(document)
+		except (OSError, ValueError) as error:
+			self.mcpNote.configure(text=str(error))
+			return
+		self.mcpStatus.pop(name, None)
+		if self.mcpEditing == name:
+			self.editMcp("")
+		self.refreshMcp()
+
+	def testMcp(self, name: str) -> None:
+		"""Start the server away from the window thread and report how many tools it lists."""
+		self.mcpStatus[name] = "Testing..."
+		self.refreshMcp()
+
+		def work() -> None:
+			try:
+				tools: list = json.loads(_mcp.request({"server": name}, threading.Event()))["tools"]
+				self.events.put(("mcp_test", (name, f"Works: {len(tools)} tool" + ("" if len(tools) == 1 else "s") + (". " + ", ".join(str(tool.get("name")) for tool in tools[:8]) + (" and more" if len(tools) > 8 else "") if tools else ""))))
+			except Exception as error:
+				_logs.record("tools", "MCP server test failed", error)
+				self.events.put(("mcp_test", (name, "Failed: " + (str(error) or type(error).__name__)[:200])))
+
+		threading.Thread(target=work, daemon=True).start()
 
 	def detect(self) -> None:
 		modelsDir: str = self.modelsDir.get()

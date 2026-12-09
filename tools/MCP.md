@@ -1,5 +1,7 @@
 # Model Context Protocol servers
 
+**Settings > MCP** lists the configured servers and adds, changes, removes and tests them. It edits the same file described below.
+
 In your home directory, create `.daedalus/mcp.json` outside the application and working directories. Keep the file and server programs writable only by trusted administrators or the account owner. Approving a server starts its program with your account permissions. Review changes to the configuration, executable and scripts before approving calls.
 
 Use an absolute executable path and a list of fixed arguments. Replace the example paths with paths to your installed server.
