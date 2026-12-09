@@ -34,6 +34,8 @@ Messages sent while the agent works wait above the box. The agent reads them aft
 
 Drop images, text PDFs, DOCX or UTF-8 files onto the chat to attach them. For large documents, give a path and ask for specific pages instead.
 
+`extract_archive` unpacks zip, tar, tar.gz, tar.bz2, tar.xz, gz, bz2 and xz with Python alone, and 7z, rar, iso, cab, zst and more through 7-Zip or bsdtar (built into Windows; `libarchive-tools` on Linux). It never overwrites and refuses entries that point outside the folder.
+
 More in the [tools guide](tools/README.md), the [coding and recovery guide](tools/coding/README.md), the [Blender guide](tools/blender/README.md) and [MCP setup](tools/MCP.md).
 
 ## Images, video and speech

@@ -279,7 +279,7 @@ def _execute(call: dict, approve: Callable[[str, str], bool], stop: threading.Ev
 			args["path"] = str(scratchFolder(session))
 
 	paths: list[Path] = []
-	for key in ("path", "destination") if name == "move_file" else ("path",):
+	for key in ("path", "destination") if name in ("move_file", "extract_archive") else ("path",):
 		if key not in args:
 			continue
 
