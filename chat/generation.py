@@ -439,7 +439,9 @@ class ChatGeneration:
 		self.chatBusy = True
 		self.chatStarted = time.monotonic()
 		self.liveChars = 0
-		self.root.after(350, self.tickActivity)
+		self.dotFrame = -1
+		self.dotSecond = -1
+		self.root.after(40, self.tickActivity, self.chatStarted)
 		self.drawAction(self.actionHighlighted)
 		self.stopEvent.clear()
 		conversation: dict = self.current
