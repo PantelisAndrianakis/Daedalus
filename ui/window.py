@@ -70,6 +70,10 @@ class Launcher(Theme, Dialogs, Sidebar, Composer, SettingsPanel, ConversationSto
 		self.chatBusy: bool = False
 		# The conversation the running reply belongs to; others can be viewed meanwhile.
 		self.busyChat: dict | None = None
+		# For the working line in the chat: when the running reply started, characters it has streamed and the animation step.
+		self.chatStarted: float = 0.0
+		self.liveChars: int = 0
+		self.dotFrame: int = 0
 		# The queued line (from conversation["queued"]) Send now picked; it goes out once the stopped reply ends.
 		self.sendAfterStop: str = ""
 		self.desktop: _desktop.Grant | None = None

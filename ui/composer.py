@@ -3,6 +3,7 @@ import http.client
 import re
 import subprocess
 import threading
+import time
 import webbrowser
 from collections.abc import Callable
 import tkinter as tk
@@ -382,6 +383,9 @@ class Composer:
 		self.view.tag_configure("assistant", lmargin1=10, lmargin2=10)
 		self.view.tag_configure("thinking", foreground="#8a8f98", font=(UI_FONT, 9, "italic"), lmargin1=20, lmargin2=20)
 		self.view.tag_configure("activityRow", foreground="#9bb8de", font=(UI_FONT, 9), spacing1=3, spacing3=5)
+		# The working line's three dots take the logo's brown; one is lit at a time.
+		self.view.tag_configure("dotOn", foreground="#754d37")
+		self.view.tag_configure("dotOff", foreground="#3d281d")
 		# The model's update_plan checklist: done steps fade, the step in progress is bold.
 		self.view.tag_configure("planDone", foreground="#7d828b", font=(UI_FONT, 10), lmargin1=20, lmargin2=38, spacing1=2, spacing3=2)
 		self.view.tag_configure("planActive", foreground=TEXT, font=(UI_FONT, 10, "bold"), lmargin1=20, lmargin2=38, spacing1=2, spacing3=2)
@@ -967,6 +971,18 @@ class Composer:
 			position = self.view.index(tag + ".first")
 			self.view.delete(position, tag + ".last")
 
+		if self.chatBusy and message is self.busyChat["messages"][-1]:
+			# The working line: lit dot moves every tick, then what the agent is doing, how long the reply has run and roughly how much it has written.
+			seconds: int = int(time.monotonic() - self.chatStarted)
+			doing: str = (message.get("actions") or ["Thinking"])[-1].partition("\n")[0]
+			if len(doing) > 70:
+				doing = doing[:69] + "\u2026"
+			for dot in range(3):
+				self.view.insert(position, "\u25cf ", ("activityRow", tag, "dotOn" if dot == self.dotFrame % 3 else "dotOff"))
+				position = self.view.index(tag + ".last")
+			# ponytail: tokens are estimated at four characters each, since no provider reports a count mid-stream; the exact count shows when the reply ends.
+			self.view.insert(position, " " + doing + "   " + (f"{seconds // 60}m {seconds % 60}s" if seconds >= 60 else f"{seconds}s") + (f"  \u00b7  ~{self.liveChars // 4:,} tokens" if self.liveChars >= 4 else "") + ("  \u25bc" if expanded else "  \u25b6") + "\n", ("activityRow", tag))
+			return
 		label: str = "Thinking & activity" if self.showThinking.get() else "Tool activity"
 		count: int = len(message.get("actions", []))
 		parts: list[str] = [label]
@@ -978,8 +994,20 @@ class Composer:
 			duration = re.search(r"(\d+(?:\.\d+)? s)$", message.get("stats", ""))
 			if duration:
 				parts.append(duration[1])
-		arrow: str = "\u25be" if expanded else "\u25b8"
+		arrow: str = "\u25bc" if expanded else "\u25b6"
 		self.view.insert(position, arrow + "  " + "  \u00b7  ".join(parts) + "\n", ("activityRow", tag))
+
+	def tickActivity(self) -> None:
+		"""Redraw the working line a few times a second while a reply runs, so the dots move and the clock counts."""
+		if not self.chatBusy:
+			return
+		self.dotFrame += 1
+		index: int = len(self.activityMessages) - 1
+		if self.current is self.busyChat and index >= 0 and self.activityMessages[index] is self.busyChat["messages"][-1] and self.view.tag_ranges(f"row{index}"):
+			self.view.configure(state="normal")
+			self.activityHeader(index, bool(self.view.tag_ranges(f"details{index}")))
+			self.view.configure(state="disabled")
+		self.root.after(350, self.tickActivity)
 
 	def toggleActivity(self, event: tk.Event) -> str:
 		for tag in self.view.tag_names(f"@{event.x},{event.y}"):

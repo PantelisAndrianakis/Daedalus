@@ -437,6 +437,9 @@ class ChatGeneration:
 		"""Stream a reply to the current conversation in a worker thread."""
 		_logs.record("daedalus", "Chat generation started")
 		self.chatBusy = True
+		self.chatStarted = time.monotonic()
+		self.liveChars = 0
+		self.root.after(350, self.tickActivity)
 		self.drawAction(self.actionHighlighted)
 		self.stopEvent.clear()
 		conversation: dict = self.current
@@ -476,7 +479,6 @@ class ChatGeneration:
 			except OSError as error:
 				self.events.put(("chat_done", (conversation["id"], {}, 0, f"Cannot save goal: {error}")))
 				return
-		self.showChatStatus("Generating...")
 		systemPrompt: str = self.systemPrompt.get()
 		if fullAccess():
 			systemPrompt += "\nFull access is enabled. Use write_file for complete UTF-8 replacements with snapshots. When delegating development work requiring edits or commands, pass writable=true to spawn_agent or subagent. Keep research read-only."
@@ -956,9 +958,10 @@ class ChatGeneration:
 		if value[1] == "activity":
 			reply.setdefault("actions", []).append(value[2])
 			if conversation is self.current:
-				self.showChatStatus(value[2])
 				self.updateActivity(reply, "activity", value[2])
 			return
+		if conversation is self.busyChat:
+			self.liveChars += len(value[2])
 		if value[1] == "reasoning":
 			reply["reasoning"] += value[2]
 			if conversation is self.current:
