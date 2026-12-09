@@ -510,16 +510,21 @@ class ChatGeneration:
 			if name in ("run_command", "run_background"):
 				description += " · " + detail.split("\n\n", 2)[-1][:300]
 			fullControl: bool = _desktop.fullAccess(desktop, conversation["id"])
-			ask: bool = not autonomous and name not in coding_tools.READ_ONLY and not (fullControl and name in coding_tools.DESKTOP)
-			if name in ("screenshot", "plugin_permission", "use_plugin", "delete_file", "mcp_list", "mcp_call", "browser_screenshot", "blender_script", "search_memory", "remember", "restore_snapshot", "undo_last_edit", "create_tool"):
+			# Tools the user answered "Always in this chat" for; kept in memory only, so a restart asks again.
+			allowed: set[str] = self.alwaysAllowed.setdefault(conversation["id"], set())
+			ask: bool = not autonomous and name not in coding_tools.READ_ONLY and name not in allowed and not (fullControl and name in coding_tools.DESKTOP)
+			if name in coding_tools.ALWAYS_REVIEWED:
 				ask = not (autonomous and fullControl)
 			if ask:
 				decision: queue.Queue = queue.Queue()
 				self.events.put(("review", (name, detail, decision, team)))
 				while self.team is team and not self.stopEvent.is_set():
 					try:
-						if not decision.get(timeout=0.1):
+						answer: bool | str = decision.get(timeout=0.1)
+						if not answer:
 							return False
+						if answer == "always":
+							allowed.add(name)
 						break
 					except queue.Empty:
 						continue

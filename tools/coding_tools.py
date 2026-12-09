@@ -126,6 +126,8 @@ _discover()
 
 DESKTOP: set[str] = {"list_windows", "inspect_window", "close_window", "screenshot", "click", "type_text", "press_key", "scroll", "wait_for", "verify_ui", "hold_key", "input_sequence", "gamepad_input", "capture_frames", "detect_stuck", "record_gameplay", "game_playtest"}
 GOALS: set[str] = {"set_goal", "check_goal", "checkpoint", "wait", "retry", "finish_goal"}
+# Reviewed on every call, even under Autonomous (only Desktop Full control lifts it), and never offered "Always in this chat".
+ALWAYS_REVIEWED: set[str] = {"screenshot", "plugin_permission", "use_plugin", "delete_file", "mcp_list", "mcp_call", "browser_screenshot", "blender_script", "search_memory", "remember", "restore_snapshot", "undo_last_edit", "create_tool"}
 # Ask first runs these without a review: they only read local files and change nothing. Git and SVN readers stay out, a repository can configure filters that run programs.
 READ_ONLY: set[str] = {"list_directory", "read_file", "read_range", "grep", "glob_files", "search_files", "project_map", "file_outline", "read_symbol", "find_references", "find_definition", "find_callers", "tool_search"}
 # The media tools are always loaded: found only by name in the catalog, models asked for "a video" went reading files instead.

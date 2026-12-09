@@ -61,6 +61,8 @@ class Launcher(Theme, Dialogs, Sidebar, Composer, SettingsPanel, ConversationSto
 		self.current: dict | None = None
 		self.pendingImages: list[str] = []
 		self.pendingSend: tuple | None = None
+		# Chat id to the tools its review dialog was answered "Always in this chat" for. Memory only: a restart asks again.
+		self.alwaysAllowed: dict[str, set[str]] = {}
 		self.thumbnails: dict[str, ImageTk.PhotoImage | None] = {}
 		self.stopEvent: threading.Event = threading.Event()
 		self.goal: Goal | None = None

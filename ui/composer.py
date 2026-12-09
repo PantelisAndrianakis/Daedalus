@@ -1448,6 +1448,9 @@ class Composer:
 		if self.chatBusy:
 			return
 
+		# Changing the mode also takes back every "Always in this chat" answer given in the open chat.
+		if self.current:
+			self.alwaysAllowed.pop(self.current["id"], None)
 		if self.autonomous:
 			self.autonomous = False
 		else:

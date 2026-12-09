@@ -8,6 +8,8 @@ from ctypes import wintypes
 from pathlib import Path
 from tkinter import filedialog, ttk
 
+from tools import coding_tools
+
 from core.config import HERE, IMAGE_PATTERNS, IS_WINDOWS, LOCAL_MODEL, NO_MMPROJ, UI_FONT
 from core.models import isMmproj, modelChoices, parseRepo, repoDir, repoFiles, safeFiles, splitParts
 from ui.theme import EDGE, MONO_FONT, MUTED, PANEL, SHELL, TEXT, WORKSPACE
@@ -249,12 +251,15 @@ class Dialogs:
 			body.insert("end", line + "\n", tag)
 		body.configure(state="disabled")
 
-		def finish(allowed: bool) -> None:
+		def finish(allowed: bool | str) -> None:
 			self.reviewWindow = None
 			window.destroy()
 			decision.put(allowed)
 
 		ttk.Button(bar, text="Approve" if name == "plugin_permission" else "Allow once", style="Apply.TButton", command=lambda: finish(True)).pack(side="right")
+		# Not for the shell, which can do anything, nor for the tools that are reviewed every time by design.
+		if name not in coding_tools.ALWAYS_REVIEWED and name not in ("run_command", "run_background"):
+			ttk.Button(bar, text="Always in this chat", style="Action.TButton", command=lambda: finish("always")).pack(side="right", padx=(0, 10))
 		deny: ttk.Button = ttk.Button(bar, text="Decline", style="Action.TButton", command=lambda: finish(False))
 		deny.pack(side="right", padx=10)
 		window.protocol("WM_DELETE_WINDOW", lambda: finish(False))
