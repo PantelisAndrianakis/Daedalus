@@ -102,14 +102,19 @@ def record(channel: str, event: str, error: BaseException | None = None) -> None
 			return
 
 		# Callers supply fixed event labels, registered tool names and numeric diagnostics only.
-		if error is not None:
-			event += " " + (type(error).__name__ if type(error).__module__ == "builtins" else "ExternalError")
+		# A wrapper raised "from" another error only names the re-raise line, so the chain is followed to where the failure began.
+		link: BaseException | None = error
+		depth: int = 0
+		while link is not None and depth < 4:
+			event += (" from " if depth else " ") + (type(link).__name__ if type(link).__module__ == "builtins" else "ExternalError")
 			# The raising source file and line trace a failure without storing the message, which can hold user content.
-			trace: TracebackType | None = error.__traceback__
+			trace: TracebackType | None = link.__traceback__
 			while trace is not None and trace.tb_next is not None:
 				trace = trace.tb_next
 			if trace is not None:
 				event += f" at {Path(trace.tb_frame.f_code.co_filename).name}:{trace.tb_lineno:d}"
+			link = link.__cause__ or (None if link.__suppress_context__ else link.__context__)
+			depth += 1
 		now: str = datetime.now(timezone.utc).isoformat(timespec="milliseconds")
 		try:
 			path: Path = _folder / (channel + ".log")
