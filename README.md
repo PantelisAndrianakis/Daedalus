@@ -19,7 +19,7 @@ With **Settings > Local model > Agent turns** on (the default), the local model 
 
 ## Work with a project
 
-Choose **New project** to group chats, and drag chats between projects. Give the agent an absolute path to work on files:
+Choose **New project** to group chats, and drag chats between projects. **Search chats** in the sidebar narrows the list to chats whose title or messages hold what you type. The magnifier at the top right of a chat, or Ctrl+F, opens a box that searches the open chat: Enter goes to the next match, Shift+Enter to the previous one and Esc closes it. Give the agent an absolute path to work on files:
 
 > Inspect C:\Work\Example, find the test command and explain what it runs before changing anything.
 

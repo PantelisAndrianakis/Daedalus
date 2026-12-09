@@ -257,6 +257,39 @@ class Composer:
 		viewFrame.bind("<Configure>", resizeLogo)
 		tk.Label(self.welcome, text="Welcome back. Where should we pick up?", font=(UI_FONT, 17), bg=WORKSPACE, fg=TEXT).pack()
 		viewFrame.pack(fill="both", expand=True, pady=(14, 0))
+		# Find in the open chat (Ctrl+F): a magnifier floating over the transcript's top right corner; a click opens the box to its left.
+		findBar: tk.Frame = tk.Frame(main, bg=WORKSPACE)
+		findBar.place(relx=1.0, x=-26, y=6, anchor="ne")
+		findIcon: tk.Canvas = tk.Canvas(findBar, width=26, height=26, bg=WORKSPACE, highlightthickness=0, cursor="hand2")
+		findIcon.pack(side="right")
+		findIcon.create_oval(6, 5, 16, 15, outline=MUTED, width=2, tags="glass")
+		findIcon.create_line(15, 14, 21, 20, fill=MUTED, width=2, capstyle="round", tags="handle")
+
+		def tintFind(colour: str) -> None:
+			findIcon.itemconfigure("glass", outline=colour)
+			findIcon.itemconfigure("handle", fill=colour)
+
+		findIcon.bind("<Enter>", lambda event: tintFind(TEXT))
+		findIcon.bind("<Leave>", lambda event: tintFind(MUTED))
+		findIcon.bind("<Button-1>", lambda event: self.hideFind() if self.findTools.winfo_manager() else self.showFind())
+		# The part the magnifier opens and closes.
+		self.findTools: tk.Frame = tk.Frame(findBar, bg=WORKSPACE)
+		self.findEntry: ttk.Entry = ttk.Entry(self.findTools, style="Settings.TEntry", width=30)
+		self.findEntry.pack(side="left")
+		self.findCount: tk.Label = tk.Label(self.findTools, bg=WORKSPACE, fg=MUTED, font=(UI_FONT, 9))
+		self.findCount.pack(side="left", padx=8)
+		ttk.Button(self.findTools, text="↑", style="Tool.TButton", cursor="hand2", command=lambda: self.findInChat(-1)).pack(side="left")
+		ttk.Button(self.findTools, text="↓", style="Tool.TButton", cursor="hand2", command=lambda: self.findInChat(1)).pack(side="left", padx=4)
+		self.findQuery: str = ""
+		self.findIndex: int = 0
+		# Text widgets that carry find highlights now, so the next search can clear them.
+		self.findAreas: list[tk.Text] = []
+		self.findEntry.bind("<KeyRelease>", lambda event: self.findInChat(0))
+		self.findEntry.bind("<Return>", lambda event: self.findInChat(1))
+		self.findEntry.bind("<Shift-Return>", lambda event: self.findInChat(-1))
+		self.findEntry.bind("<Escape>", self.hideFind)
+		for shortcut in ("<Control-f>", "<Control-F>"):
+			self.root.bind(shortcut, self.showFind)
 		self.view: tk.Text = tk.Text(viewFrame, wrap="word", font=(UI_FONT, 11), width=1, height=1, bg=WORKSPACE, fg=TEXT, selectbackground="#344764", inactiveselectbackground="#344764", padx=28, pady=8, spacing2=4, borderwidth=0, state="disabled", cursor="arrow")
 		self.transcriptScroll: ttk.Scrollbar = ttk.Scrollbar(viewFrame, command=self.view.yview)
 		self.view.configure(yscrollcommand=self.transcriptScroll.set)
@@ -402,6 +435,8 @@ class Composer:
 		self.input: tk.Text = tk.Text(inputFrame, height=2, width=1, wrap="word", font=(UI_FONT, 11), bg=PANEL, fg=TEXT, insertbackground=TEXT, selectbackground="#364963", bd=0, padx=4, pady=5)
 		self.input.pack(fill="both", expand=True)
 		self.input.bind("<Return>", self.onEnter)
+		# Ahead of the Text class binding, where Ctrl+F moves the caret.
+		self.input.bind("<Control-f>", self.showFind)
 		self.input.bind("<<Paste>>", self.pasteImage)
 		self.input.bind("<<Paste>>", lambda event: self.input.after_idle(lambda: (self.fitComposer(), self.input.see("insert"))), add="+")
 		self.pendingDocuments: list[dict] = []
@@ -946,6 +981,66 @@ class Composer:
 		self.view.configure(state="disabled")
 		if atBottom:
 			self.view.yview_moveto(1.0)
+
+	def showFind(self, event: tk.Event | None = None) -> str | None:
+		if not self.view.winfo_viewable():
+			return None
+		self.findTools.pack(side="left")
+		self.findEntry.focus_set()
+		self.findEntry.selection_range(0, "end")
+		self.findInChat(0)
+		return "break"
+
+	def hideFind(self, event: tk.Event | None = None) -> None:
+		self.findTools.pack_forget()
+		self.findInChat(0)
+		self.input.focus_set()
+
+	def findInChat(self, step: int) -> None:
+		"""Mark every match of the find box in the open chat and show the next (1), previous (-1) or same (0) one. Clears the marks when the bar is hidden or empty."""
+		for area in self.findAreas:
+			if area.winfo_exists():
+				area.tag_remove("find", "1.0", "end")
+				area.tag_remove("findCurrent", "1.0", "end")
+		self.findAreas = []
+		query: str = self.findEntry.get()
+		if not query or not self.findTools.winfo_manager():
+			self.findCount.config(text="")
+			return
+
+		# User messages are separate text widgets embedded in the transcript; each is placed by where its window sits.
+		areas: list[tuple[tk.Text, str]] = [(self.view, "")]
+		for _, name, index in self.view.dump("1.0", "end", window=True):
+			children: list[tk.Widget] = self.view.nametowidget(name).winfo_children() if name else []
+			if children and isinstance(children[0], tk.Text):
+				areas.append((children[0], index))
+
+		# Each hit: sort key (place in the transcript, then inside the message), its widget, where it starts, where to scroll.
+		hits: list[tuple[tuple[int, ...], tk.Text, str, str]] = []
+		for area, anchor in areas:
+			start: str = area.search(query, "1.0", "end", nocase=True)
+			if start:
+				area.tag_configure("find", background="#5c4a12")
+				area.tag_configure("findCurrent", background="#d9a520", foreground="#101014")
+				area.tag_raise("find")
+				area.tag_raise("findCurrent")
+				self.findAreas.append(area)
+			while start:
+				after: str = area.index(f"{start}+{len(query)}c")
+				area.tag_add("find", start, after)
+				hits.append((tuple(int(part) for part in (anchor or start).split(".") + start.split(".")), area, start, anchor or start))
+				start = area.search(query, after, "end", nocase=True)
+
+		if not hits:
+			self.findCount.config(text="No matches")
+			return
+		hits.sort(key=lambda hit: hit[0])
+		self.findIndex = 0 if query != self.findQuery else (self.findIndex + step) % len(hits)
+		self.findQuery = query
+		hit: tuple[tuple[int, ...], tk.Text, str, str] = hits[self.findIndex]
+		hit[1].tag_add("findCurrent", hit[2], f"{hit[2]}+{len(query)}c")
+		self.view.see(hit[3])
+		self.findCount.config(text=f"{self.findIndex + 1} of {len(hits)}")
 
 	def browseHistory(self, event: tk.Event) -> str | None:
 		if event.state & SHORTCUT_MODIFIERS or self.input.tag_ranges("sel") or self.pendingSend:

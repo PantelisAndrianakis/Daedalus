@@ -75,7 +75,26 @@ class Sidebar:
 			for trigger in ("<Button-1>", "<Return>", "<space>"):
 				button.bind(trigger, lambda event, action=command: action())
 
-		ttk.Button(sidebar, text="＋   New project", style="Nav.TButton", cursor="hand2", command=self.editProject).pack(fill="x", pady=(4, 12))
+		ttk.Button(sidebar, text="＋   New project", style="Nav.TButton", cursor="hand2", command=self.editProject).pack(fill="x", pady=(4, 8))
+		# Filters the list below to chats whose title or messages hold the typed text.
+		self.chatSearch: tk.StringVar = tk.StringVar()
+		# Which projects were collapsed before the search opened them all; None while no search runs.
+		self.searchClosed: set[str] | None = None
+		searchBox: ttk.Entry = ttk.Entry(sidebar, textvariable=self.chatSearch, style="Settings.TEntry")
+		searchBox.pack(fill="x", pady=(0, 8))
+		searchHint: tk.Label = tk.Label(searchBox, text="Search chats", bg=ttk.Style().lookup("TEntry", "fieldbackground") or SHELL, fg=MUTED, font=(UI_FONT, 9), cursor="xterm")
+		searchHint.place(x=6, rely=0.5, anchor="w")
+		searchHint.bind("<Button-1>", lambda event: searchBox.focus_set())
+
+		def searchChats(*args: str) -> None:
+			if self.chatSearch.get():
+				searchHint.place_forget()
+			else:
+				searchHint.place(x=6, rely=0.5, anchor="w")
+			self.refreshList()
+
+		self.chatSearch.trace_add("write", searchChats)
+		searchBox.bind("<Escape>", lambda event: self.chatSearch.set(""))
 		self.chatList: ttk.Treeview = ttk.Treeview(sidebar, columns=("age",), show="tree", selectmode="browse")
 		self.chatList.column("#0", width=202, minwidth=60)
 		self.chatList.tag_configure("folder", foreground=MUTED, font=(UI_FONT, 10, "bold"))
@@ -344,6 +363,17 @@ class Sidebar:
 			if not self.chatList.item(row, "open"):
 				closed.add(row)
 
+		# ponytail: reads every loaded message on each keystroke; build an index if typing lags with thousands of chats.
+		query: str = self.chatSearch.get().strip().casefold()
+		if query:
+			# A match inside a collapsed project would stay hidden, so a search opens them all and remembers which were closed.
+			if self.searchClosed is None:
+				self.searchClosed = closed
+			closed = set()
+		elif self.searchClosed is not None:
+			closed = self.searchClosed
+			self.searchClosed = None
+
 		self.chatList.delete(*self.chatList.get_children())
 		parents: dict[str, str] = {}
 		for name in [*self.projects, ""]:
@@ -353,6 +383,8 @@ class Sidebar:
 				parents[member] = row
 
 		for conversation in self.conversations:
+			if query and query not in conversation["title"].casefold() and not any(isinstance(message.get("content"), str) and query in message["content"].casefold() for message in conversation["messages"]):
+				continue
 			age: str = chatAge(conversation)
 			chatId: str = conversation["id"]
 			parent: str = parents.get(chatId, "group:")
