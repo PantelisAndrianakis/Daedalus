@@ -512,7 +512,7 @@ class ChatGeneration:
 			fullControl: bool = _desktop.fullAccess(desktop, conversation["id"])
 			# Tools the user answered "Always in this chat" for; kept in memory only, so a restart asks again.
 			allowed: set[str] = self.alwaysAllowed.setdefault(conversation["id"], set())
-			ask: bool = not autonomous and name not in coding_tools.READ_ONLY and name not in allowed and not (fullControl and name in coding_tools.DESKTOP)
+			ask: bool = not autonomous and name not in coding_tools.READ_ONLY and name not in allowed and not coding_tools.editsWorkspace(name, detail.splitlines()[0], runtime.get("workspace", "")) and not (fullControl and name in coding_tools.DESKTOP)
 			if name in coding_tools.ALWAYS_REVIEWED:
 				ask = not (autonomous and fullControl)
 			if ask:

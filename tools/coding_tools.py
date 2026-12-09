@@ -128,6 +128,19 @@ DESKTOP: set[str] = {"list_windows", "inspect_window", "close_window", "screensh
 GOALS: set[str] = {"set_goal", "check_goal", "checkpoint", "wait", "retry", "finish_goal"}
 # Reviewed on every call, even under Autonomous (only Desktop Full control lifts it), and never offered "Always in this chat".
 ALWAYS_REVIEWED: set[str] = {"screenshot", "plugin_permission", "use_plugin", "delete_file", "mcp_list", "mcp_call", "browser_screenshot", "blender_script", "search_memory", "remember", "restore_snapshot", "undo_last_edit", "create_tool"}
+# Ask first runs these without a review when the target lies inside the chat's working folder: each is snapshotted, so undo_last_edit takes it back.
+FOLDER_EDITS: set[str] = {"create_file", "edit_file", "apply_patch", "apply_diff", "create_directory"}
+
+def editsWorkspace(name: str, target: str, workspace: str) -> bool:
+	"""True when tool name changes target and target is inside the working folder, links followed. Repository internals stay reviewed: a hook written there would run programs."""
+	if name not in FOLDER_EDITS or not workspace:
+		return False
+	try:
+		resolved: Path = Path(target).resolve()
+		return resolved.is_relative_to(Path(workspace).resolve()) and not {".git", ".svn"} & {part.lower() for part in resolved.parts}
+	except (OSError, RuntimeError, ValueError):
+		return False
+
 # Ask first runs these without a review: they only read local files and change nothing. Git and SVN readers stay out, a repository can configure filters that run programs.
 READ_ONLY: set[str] = {"list_directory", "read_file", "read_range", "grep", "glob_files", "search_files", "project_map", "file_outline", "read_symbol", "find_references", "find_definition", "find_callers", "tool_search"}
 # The media tools are always loaded: found only by name in the catalog, models asked for "a video" went reading files instead.

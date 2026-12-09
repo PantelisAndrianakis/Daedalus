@@ -25,7 +25,7 @@ Choose **New project** to group chats, and drag chats between projects. **Search
 
 Or set a working folder on the project (right-click it, **Edit project**) so the agent starts there. An `AGENTS.md` file in that folder is read with every request: put build and test commands, conventions and things to avoid in it. It guides the agent but grants no permissions, and only its first 12,000 characters are used.
 
-- **Ask first** (default) - you approve each tool request, except ones that only read files (listing, reading and searching). **Always in this chat** stops the question for that one tool in that chat until you change the mode or restart Daedalus; shell commands, deletions, plugins and MCP calls ask every time.
+- **Ask first** (default) - you approve each tool request, except ones that only read files (listing, reading and searching) and edits inside the project's working folder, which are snapshotted so they can be undone. **Always in this chat** stops the question for that one tool in that chat until you change the mode or restart Daedalus; shell commands, deletions, plugins and MCP calls ask every time.
 - **Autonomous** - actions run without approval, including shell commands with your account permissions.
 - **Goal Mode** - keeps working across turns until the task is verified, blocked or stopped.
 - **Desktop Control** (Windows) - lets the agent use one window or the whole desktop. A brown edge shows while it does, and **Ctrl+Alt+F12** revokes access. With Full control and Autonomous both on, nothing asks for confirmation.
