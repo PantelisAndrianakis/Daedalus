@@ -1,6 +1,7 @@
 """Project tree, conversation navigation and drag and drop."""
 import json
 import os
+import shutil
 import tkinter as tk
 from collections import Counter
 from datetime import datetime
@@ -242,6 +243,9 @@ class Sidebar:
 			if target.exists():
 				raise FileExistsError(target)
 			path.rename(target)
+			# The chat's images travel with it.
+			if path.with_suffix(".images").is_dir():
+				path.with_suffix(".images").rename(target.with_suffix(".images"))
 		except OSError as error:
 			self.prompt("Cannot move conversation", str(error))
 			return
@@ -559,6 +563,7 @@ class Sidebar:
 		chatId: str = self.current["id"]
 		path: Path = self.chatPath(chatId)
 		path.unlink()
+		shutil.rmtree(path.with_suffix(".images"), ignore_errors=True)
 		self.notes.pop(chatId, None)
 		if path.parent.name in self.projects:
 			self.projects[path.parent.name].remove(chatId)

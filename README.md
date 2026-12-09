@@ -77,4 +77,4 @@ With the local model, **Context** beside the Goal button shows how full the mode
 
 ## Local data
 
-Chats, attachments and project memory live in `projects/`, settings in `settings.json`, indexes and edit snapshots in `~/.daedalus/` and logs, kept for seven days, in `logs/`. Keep personal data out of public copies.
+Chats, attachments and project memory live in `projects/` (each chat's images sit in a folder named after it, ending in `.images`), settings in `settings.json`, indexes and edit snapshots in `~/.daedalus/` and logs, kept for seven days, in `logs/`. Keep personal data out of public copies.

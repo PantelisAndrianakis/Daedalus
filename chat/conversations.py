@@ -1,4 +1,6 @@
 """Read saved chats and maintain project membership and memory."""
+import base64
+import binascii
 import hashlib
 import json
 import re
@@ -12,6 +14,88 @@ from tools import _logs
 from chat.usage import legacyUsage
 from chat.memory import FACT_PREFIX, MEMORY_LOCK, PRIVATE_RE, projectNotes, storedFacts
 from core.config import CONV_DIR, PROJECTS_PATH, validComponent, writeJson
+
+# Chat images (attachments, screenshots, generated pictures, video frames) are PNG data URLs in memory.
+# On disk each one is a file in the folder "<chat id>.images" beside the chat, and the chat's JSON holds "file:<name>" in its place.
+IMAGE_PREFIX: str = "data:image/png;base64,"
+# Shown in place of an image whose file is gone: one transparent pixel.
+MISSING_IMAGE: str = IMAGE_PREFIX + "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=="
+# Data URL to its file name, so an image is hashed once and not on every save.
+_imageNames: dict[str, str] = {}
+
+def storeImages(path: Path, conversation: dict) -> dict:
+	"""Copy of the conversation for writing to path, with every image moved out to the chat's image folder. Call pruneImages once the copy is on disk."""
+	folder: Path = path.with_suffix(".images")
+	used: set[str] = set()
+	messages: list[dict] = []
+	for message in conversation["messages"]:
+		stored: dict = message
+		for key in ("images", "captures"):
+			urls: list = message.get(key) or []
+			if not any(isinstance(url, str) and url.startswith(IMAGE_PREFIX) for url in urls):
+				continue
+			references: list = []
+			for url in urls:
+				if not isinstance(url, str) or not url.startswith(IMAGE_PREFIX):
+					references.append(url)
+					continue
+				name: str | None = _imageNames.get(url)
+				if name is None:
+					name = hashlib.sha1(url.encode("ascii", "replace")).hexdigest()[:20] + ".png"
+					_imageNames[url] = name
+				target: Path = folder / name
+				if name not in used and not target.is_file():
+					try:
+						data: bytes = base64.b64decode(url[len(IMAGE_PREFIX):], validate=True)
+					except (binascii.Error, ValueError):
+						# Not a real image: leave it in the JSON as it is.
+						references.append(url)
+						continue
+					folder.mkdir(exist_ok=True)
+					with tempfile.NamedTemporaryFile(dir=folder, delete=False) as file:
+						file.write(data)
+					Path(file.name).replace(target)
+				used.add(name)
+				references.append("file:" + name)
+			if stored is message:
+				stored = dict(message)
+			stored[key] = references
+		messages.append(stored)
+	return {**conversation, "messages": messages}
+
+def pruneImages(path: Path, stored: dict) -> None:
+	"""Remove image files the saved chat no longer names. Runs after the JSON is written, so a failed save never leaves the old JSON pointing at deleted files."""
+	folder: Path = path.with_suffix(".images")
+	if not folder.is_dir():
+		return
+	used: set[str] = {url[5:] for message in stored["messages"] for key in ("images", "captures") for url in message.get(key) or [] if isinstance(url, str) and url.startswith("file:")}
+	for file in folder.iterdir():
+		if file.name not in used and file.is_file():
+			file.unlink(missing_ok=True)
+	if not used:
+		shutil.rmtree(folder, ignore_errors=True)
+
+def loadImages(path: Path, conversation: dict) -> None:
+	"""Put the images of a chat read from path back into its messages as data URLs."""
+	folder: Path = path.with_suffix(".images")
+	for message in conversation["messages"]:
+		if not isinstance(message, dict):
+			continue
+		for key in ("images", "captures"):
+			urls: object = message.get(key)
+			if not isinstance(urls, list):
+				continue
+			for index, url in enumerate(urls):
+				if not isinstance(url, str) or not url.startswith("file:"):
+					continue
+				urls[index] = MISSING_IMAGE
+				# Only names this module writes, so a crafted chat file cannot read other files.
+				if re.fullmatch(r"[0-9a-f]{20}\.png", url[5:]):
+					try:
+						urls[index] = IMAGE_PREFIX + base64.b64encode((folder / url[5:]).read_bytes()).decode("ascii")
+						_imageNames[urls[index]] = url[5:]
+					except OSError as error:
+						_logs.record("daedalus", "Chat image missing", error)
 
 def nowIso() -> str:
 	return datetime.now().isoformat(timespec="seconds")
@@ -94,6 +178,7 @@ def loadConversations(projects: dict[str, list[str]], notes: dict[str, str], pre
 				ungrouped.append(chatId)
 			if not isinstance(data.get("usage"), dict):
 				data["usage"] = legacyUsage(data["messages"])
+			loadImages(path, data)
 			conversations.append(data)
 
 	for name in names.values():
@@ -219,7 +304,9 @@ class ConversationStore:
 
 	def saveConversation(self, conversation: dict) -> None:
 		path: Path = self.chatPath(conversation["id"])
-		writeJson(path, conversation)
+		stored: dict = storeImages(path, conversation)
+		writeJson(path, stored)
+		pruneImages(path, stored)
 		self.saveMemory(path.parent.name)
 
 	def findConversation(self, conversationId: str) -> dict | None:
