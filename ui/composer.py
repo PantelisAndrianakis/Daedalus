@@ -24,6 +24,28 @@ from ui.theme import EDGE, MONO_FONT, MUTED, PANEL, SHELL, TEXT, WORKSPACE, inse
 SHORTCUT_MODIFIERS: int = 0x20005 if IS_WINDOWS else 0x2000d
 # A dictation clip stops by itself after this long, so a forgotten mic never records for ever.
 DICTATION_SECONDS: int = 60
+# Shown by /help. Answered here, never sent to a model.
+HELP: str = """Commands
+/help - this list
+/plugins - installed plugins and what they offer
+/plugin install URL - add a plugin from a public GitHub repository
+/plugin search WORDS - find a plugin skill, command or agent
+/PLUGIN:COMPONENT - run one of them
+
+Keys
+Enter sends, Shift+Enter starts a new line
+Up and Down recall your earlier messages
+Ctrl+F or the magnifier finds text in the open chat
+Ctrl+Alt+F12 revokes Desktop Control
+
+While a reply runs
+A message you send waits above the box. Send now stops the reply and sends it, Edit moves it back into the box, ✕ drops it.
+
+Working with files
+Give an absolute path, or set a working folder on the project. Drop images, PDFs, DOCX or text files onto the chat to attach them.
+
+Below the transcript
+Ask first or Autonomous sets whether actions need your approval. Goal keeps the agent working until the task is verified. Desktop lets it use windows."""
 
 class Composer:
 	def modelLabel(self, model: str) -> str:
@@ -1126,6 +1148,10 @@ class Composer:
 
 	def send(self) -> None:
 		text: str = self.input.get("1.0", "end").strip()
+		if text.lower() == "/help":
+			self.input.delete("1.0", "end")
+			self.prompt("Help", HELP)
+			return
 		if self.chatBusy and text:
 			if self.current is not self.busyChat:
 				self.showChatStatus("Another chat is replying. Messages can be queued there.", transient=True)

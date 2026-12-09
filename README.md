@@ -69,7 +69,7 @@ Install https://github.com/PantelisAndrianakis/BOFAD
 
 Daedalus installs a pinned copy of a public GitHub repository with a Daedalus, Claude, Codex, Cursor or Kimi plugin manifest and never runs its installer. It reads skills, commands, agents, Bash hooks for eight lifecycle events and Daedalus tools. Hooks and tools are enabled on install; revoke them, update, roll back or uninstall in **Plugins**. Plugin processes are not sandboxed.
 
-Use `/plugin search <words>` to find components and `/<plugin>:<component>` to run one.
+Use `/plugin search <words>` to find components and `/<plugin>:<component>` to run one. `/help` lists the commands and keys.
 
 ## Local data
 
