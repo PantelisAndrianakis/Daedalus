@@ -23,11 +23,15 @@ def latestRevision() -> str:
 	"""SHA of the newest commit on the update repo's default branch."""
 	return githubJson(f"https://api.github.com/repos/{UPDATE_REPO}/commits/HEAD")["sha"]
 
-def localRevision(root: str) -> str:
+def revisionLines(root: str) -> list[str]:
+	"""revision.txt: the installed SHA, then one line per program file that revision shipped."""
 	if not os.path.exists(os.path.join(root, "revision.txt")):
-		return ""
+		return []
 	with open(os.path.join(root, "revision.txt"), "r", encoding="utf-8") as f:
-		return f.read().strip()
+		return f.read().splitlines()
+
+def localRevision(root: str) -> str:
+	return (revisionLines(root) or [""])[0].strip()
 
 def revisionZip(sha: str) -> bytes:
 	with urllib.request.urlopen(urllib.request.Request(f"https://codeload.github.com/{UPDATE_REPO}/zip/{sha}", headers={"User-Agent": "Daedalus"}), timeout=300) as response:
@@ -35,7 +39,8 @@ def revisionZip(sha: str) -> bytes:
 
 def installRevision(archive: bytes, sha: str, root: str) -> list[str]:
 	"""Replace the program files in root with the ones in a GitHub source zip; returns what changed.
-	Compile the entry point and application modules before replacing files. Back up each existing file before writing it."""
+	Compile every Python file before replacing any. Back up each existing file before writing it.
+	Files the installed revision shipped and this one dropped are moved to the backup, so no stale module stays importable."""
 	files: dict[str, bytes] = {}
 	with zipfile.ZipFile(io.BytesIO(archive)) as z:
 		for info in z.infolist():
@@ -48,7 +53,7 @@ def installRevision(archive: bytes, sha: str, root: str) -> list[str]:
 	if "daedalus.py" not in files:
 		raise RuntimeError("the update has no daedalus.py")
 	for relative, data in files.items():
-		if relative == "daedalus.py" or (relative.startswith(("core/", "chat/", "ui/")) and relative.endswith(".py")):
+		if relative.endswith(".py"):
 			compile(data, relative, "exec")
 	backup: str = os.path.join(root, "backup", localRevision(root) or "before-first-update")
 	changed: list[str] = []
@@ -65,8 +70,17 @@ def installRevision(archive: bytes, sha: str, root: str) -> list[str]:
 			f.write(data)
 		os.replace(target + ".new", target)
 		changed.append(relative)
+	for relative in revisionLines(root)[1:]:
+		pieces: list[str] = relative.split("/")
+		target: str = os.path.join(root, *pieces)
+		# Only paths a past update wrote: never user data, never outside root.
+		if relative in files or ".." in pieces or os.path.isabs(relative) or pieces[0] in KEEP_ON_UPDATE or not os.path.isfile(target):
+			continue
+		os.makedirs(os.path.dirname(os.path.join(backup, relative)), exist_ok=True)
+		shutil.move(target, os.path.join(backup, relative))
+		changed.append(relative + " (removed)")
 	with open(os.path.join(root, "revision.txt"), "w", encoding="utf-8") as f:
-		f.write(sha)
+		f.write("\n".join([sha, *sorted(files)]))
 	return changed
 
 def checkForUpdate(root: str, log: EventQueue) -> None:
