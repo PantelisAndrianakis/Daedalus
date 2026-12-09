@@ -42,7 +42,7 @@ Image analysis uses a running local llama.cpp vision model with a compatible pro
 
 ## Permissions
 
-Only install trusted Python files. Tool code runs with your account permissions. Ask first shows each action before dispatch unless you separately grant Full control for desktop actions. Autonomous skips all tool reviews when Desktop Full control is active. Otherwise the dedicated delete and MCP tools still require review. Shell commands, provider-native tools and repository-configured Git filters can perform their own actions. Use approval mode when reviewing unfamiliar projects.
+Only install trusted Python files. Tool code runs with your account permissions. Ask first shows each action before dispatch unless you separately grant Full control for desktop actions. Tools that only list, read or search local files run without a review, and a cloud provider receives what they return. Autonomous skips all tool reviews when Desktop Full control is active. Otherwise the dedicated delete and MCP tools still require review. Shell commands, provider-native tools and repository-configured Git filters can perform their own actions. Use approval mode when reviewing unfamiliar projects.
 
 For a plugin, follow `files/list_directory.py`. Save each tool in `tools/<category>/<name>.py`. Each category needs an `__init__.py` file. Discovery scans one category level and accepts existing top-level plugins. The filename must match the literal `NAME`. Define literal `DESCRIPTION` and `PARAMETERS` and a `run(path, args, stop, snapshots)` function returning text. Use a leading underscore for shared modules. Check Settings > System for registration errors.
 

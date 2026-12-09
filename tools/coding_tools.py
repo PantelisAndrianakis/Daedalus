@@ -126,6 +126,8 @@ _discover()
 
 DESKTOP: set[str] = {"list_windows", "inspect_window", "close_window", "screenshot", "click", "type_text", "press_key", "scroll", "wait_for", "verify_ui", "hold_key", "input_sequence", "gamepad_input", "capture_frames", "detect_stuck", "record_gameplay", "game_playtest"}
 GOALS: set[str] = {"set_goal", "check_goal", "checkpoint", "wait", "retry", "finish_goal"}
+# Ask first runs these without a review: they only read local files and change nothing. Git and SVN readers stay out, a repository can configure filters that run programs.
+READ_ONLY: set[str] = {"list_directory", "read_file", "read_range", "grep", "glob_files", "search_files", "project_map", "file_outline", "read_symbol", "find_references", "find_definition", "find_callers", "tool_search"}
 # The media tools are always loaded: found only by name in the catalog, models asked for "a video" went reading files instead.
 CORE: set[str] = {"read_file", "list_directory", "search_files", "create_file", "edit_file", "run_command", "tool_search", "ask_user", "generate_image", "generate_video", "update_plan"}
 CATALOG: str = ""

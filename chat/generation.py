@@ -491,7 +491,7 @@ class ChatGeneration:
 			if name in ("run_command", "run_background"):
 				description += " · " + detail.split("\n\n", 2)[-1][:300]
 			fullControl: bool = _desktop.fullAccess(desktop, conversation["id"])
-			ask: bool = not autonomous and not (fullControl and name in coding_tools.DESKTOP)
+			ask: bool = not autonomous and name not in coding_tools.READ_ONLY and not (fullControl and name in coding_tools.DESKTOP)
 			if name in ("screenshot", "plugin_permission", "use_plugin", "delete_file", "mcp_list", "mcp_call", "browser_screenshot", "blender_script", "search_memory", "remember", "restore_snapshot", "undo_last_edit", "create_tool"):
 				ask = not (autonomous and fullControl)
 			if ask:
