@@ -287,9 +287,8 @@ class Composer:
 		tk.Label(self.welcome, text="Welcome back. Where should we pick up?", font=(UI_FONT, 17), bg=WORKSPACE, fg=TEXT).pack()
 		viewFrame.pack(fill="both", expand=True, pady=(14, 0))
 		# Find in the open chat (Ctrl+F): a magnifier floating over the transcript's top right corner; a click opens the box to its left.
-		findBar: tk.Frame = tk.Frame(main, bg=WORKSPACE)
-		findBar.place(relx=1.0, x=-26, y=6, anchor="ne")
-		findIcon: tk.Canvas = tk.Canvas(findBar, width=26, height=26, bg=WORKSPACE, highlightthickness=0, cursor="hand2")
+		self.findBar: tk.Frame = tk.Frame(main, bg=WORKSPACE)
+		findIcon: tk.Canvas = tk.Canvas(self.findBar, width=26, height=26, bg=WORKSPACE, highlightthickness=0, cursor="hand2")
 		findIcon.pack(side="right")
 		findIcon.create_oval(6, 5, 16, 15, outline=MUTED, width=2, tags="glass")
 		findIcon.create_line(15, 14, 21, 20, fill=MUTED, width=2, capstyle="round", tags="handle")
@@ -302,7 +301,7 @@ class Composer:
 		findIcon.bind("<Leave>", lambda event: tintFind(MUTED))
 		findIcon.bind("<Button-1>", lambda event: self.hideFind() if self.findTools.winfo_manager() else self.showFind())
 		# The part the magnifier opens and closes.
-		self.findTools: tk.Frame = tk.Frame(findBar, bg=WORKSPACE)
+		self.findTools: tk.Frame = tk.Frame(self.findBar, bg=WORKSPACE)
 		self.findEntry: ttk.Entry = ttk.Entry(self.findTools, style="Settings.TEntry", width=30)
 		self.findEntry.pack(side="left")
 		self.findCount: tk.Label = tk.Label(self.findTools, bg=WORKSPACE, fg=MUTED, font=(UI_FONT, 9))
@@ -763,12 +762,16 @@ class Composer:
 		self.capturePhotos: list[ImageTk.PhotoImage] = []
 		self.thumbnails = {url: self.thumbnails[url] for message in self.current["messages"] for url in message.get("images", []) if url in self.thumbnails}
 		if not self.current["messages"]:
+			self.findBar.place_forget()
+			if self.findTools.winfo_manager():
+				self.hideFind()
 			self.retryButton.pack_forget()
 			self.transcriptScroll.pack_forget()
 			self.welcome.place(relx=0.5, rely=0.5, y=-(self.composer.winfo_reqheight() + 24) // 2, anchor="center")
 			self.welcome.lift()
 		else:
 			self.welcome.place_forget()
+			self.findBar.place(relx=1.0, x=-26, y=6, anchor="ne")
 			self.retryButton.pack(side="right")
 			self.transcriptScroll.pack(side="right", fill="y", before=self.view)
 		summary: dict | None = self.current.get("summary")
@@ -1131,7 +1134,7 @@ class Composer:
 			self.view.yview_moveto(1.0)
 
 	def showFind(self, event: tk.Event | None = None) -> str | None:
-		if not self.view.winfo_viewable():
+		if not self.findBar.winfo_viewable():
 			return None
 		self.findTools.pack(side="left")
 		self.findEntry.focus_set()
