@@ -71,6 +71,8 @@ Daedalus installs a pinned copy of a public GitHub repository with a Daedalus, C
 
 Use `/plugin search <words>` to find components and `/<plugin>:<component>` to run one. `/help` lists the commands and keys.
 
+With the local model, **Context** beside the Goal button shows how full the model's context is for the open chat; click it for the token counts. Older messages are summarized on their own at the threshold in **Settings > Local model**, and `/compact` does it at once.
+
 ## Local data
 
 Chats, attachments and project memory live in `projects/`, settings in `settings.json`, indexes and edit snapshots in `~/.daedalus/` and logs, kept for seven days, in `logs/`. Keep personal data out of public copies.

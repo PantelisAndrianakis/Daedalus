@@ -1,4 +1,5 @@
 """Chat layout, transcript, draft controls and permissions."""
+import http.client
 import re
 import subprocess
 import threading
@@ -14,6 +15,7 @@ from tools import _desktop, _logs, _plugin_turn
 
 from chat.attachments import attachmentPreview
 from chat.conversations import chatTitle
+from chat.memory import apiMessages, chatTokens
 from chat.providers import cliModels
 from core.config import IS_WINDOWS, LOCAL_MODEL, SETTINGS_PATH, UI_FONT, loadSettings, writeJson
 from core import mediagen, voice
@@ -27,6 +29,7 @@ DICTATION_SECONDS: int = 60
 # Shown by /help. Answered here, never sent to a model.
 HELP: str = """Commands
 /help - this list
+/compact - summarize older messages now to free context (local model)
 /plugins - installed plugins and what they offer
 /plugin install URL - add a plugin from a public GitHub repository
 /plugin search WORDS - find a plugin skill, command or agent
@@ -45,7 +48,7 @@ Working with files
 Give an absolute path, or set a working folder on the project. Drop images, PDFs, DOCX or text files onto the chat to attach them.
 
 Below the transcript
-Ask first or Autonomous sets whether actions need your approval. Goal keeps the agent working until the task is verified. Desktop lets it use windows."""
+Context shows how full the local model's context is; click it for the numbers. Ask first or Autonomous sets whether actions need your approval. Goal keeps the agent working until the task is verified. Desktop lets it use windows."""
 
 class Composer:
 	def modelLabel(self, model: str) -> str:
@@ -408,6 +411,12 @@ class Composer:
 			self.desktopButton.pack(side="right", padx=5)
 		self.goalButton: ttk.Button = ttk.Button(context, text="Goal: Off", style="Tool.TButton", cursor="hand2", command=self.toggleGoal)
 		self.goalButton.pack(side="right", padx=3)
+		# How full the local model's context is for the open chat; a click spells out the numbers.
+		self.contextMeter: tk.Label = tk.Label(context, bg="#101014", fg=MUTED, font=(UI_FONT, 9), cursor="hand2")
+		self.contextMeter.pack(side="right", padx=6)
+		# Chats whose tokens are being counted or were counted this session, so each is asked once.
+		self.contextCounting: set[str] = set()
+		self.contextMeter.bind("<Button-1>", lambda event: self.showChatStatus(f"{self.current.get('context', 0):,} of {self.contextSize:,} tokens in context. Older messages are summarized at {self.settings['compact_at']}%, or now with /compact.", transient=True))
 		self.chatTitle: tk.Label = tk.Label(context, bg="#101014", fg=MUTED, font=(UI_FONT, 9), anchor="w")
 		self.chatTitle.pack(side="left", padx=16)
 		self.projectArrow: tk.PhotoImage = tk.PhotoImage(width=14, height=6)
@@ -673,7 +682,34 @@ class Composer:
 			folder = folder[:6] + "\u2026" + folder[-24:]
 		self.folderButton.configure(text=folder, state="normal" if editable else "disabled", cursor="hand2" if editable else "")
 
+	def showContext(self) -> None:
+		"""Context meter: the share of the local model's context the open chat fills, amber once compaction is due. Blank when unknown or for a cloud model."""
+		if not self.current or not self.contextSize or self.chatModel.get() != LOCAL_MODEL:
+			self.contextMeter.config(text="")
+			return
+		conversation: dict = self.current
+		used: int | None = conversation.get("context")
+		if used is None:
+			self.contextMeter.config(text="")
+			# A chat with no count yet (new, or last answered before the meter existed) is counted off the UI thread; the result comes back as a chat_context event.
+			if conversation["id"] not in self.contextCounting:
+				self.contextCounting.add(conversation["id"])
+				systemPrompt: str = self.systemPrompt.get()
+
+				def count() -> None:
+					try:
+						self.events.put(("chat_context", (conversation["id"], chatTokens(apiMessages(conversation, systemPrompt)))))
+					except (OSError, ValueError, TypeError, KeyError, http.client.HTTPException):
+						# Server not up yet: the next redraw asks again.
+						self.contextCounting.discard(conversation["id"])
+
+				threading.Thread(target=count, daemon=True).start()
+			return
+		percent: int = min(100, used * 100 // self.contextSize)
+		self.contextMeter.config(text=f"Context {percent}%", fg="#e0b060" if 0 < self.settings["compact_at"] <= percent else MUTED)
+
 	def renderConversation(self) -> None:
+		self.showContext()
 		self.refreshWorkingFolder()
 		self.showQueue()
 		self.suggestReply()

@@ -669,6 +669,27 @@ class ChatGeneration:
 							command = "install " + repos[number - 1]
 						elif route["action"] != "chat" or number != 0:
 							raise ValueError("Please specify one plugin to install or describe the repository task separately.")
+				if requestText.strip().lower() == "/compact":
+					# Summarize now what compaction would fold once the context fills. Cloud providers keep their own context, so there is nothing to fold for them.
+					answer: str = "Only the local model's context is managed here. Cloud providers compact their own."
+					if model == LOCAL_MODEL:
+						cut: int = compactCut(conversation, history, "", 0) if self.contextSize else 0
+						answer = "Nothing older to summarize yet."
+						if cut:
+							notice: str = plugins.hook("PreCompact", trigger="manual")
+							if notice.startswith("Blocked:"):
+								raise ValueError(notice)
+							folded: int = cut - (conversation.get("summary") or {}).get("upto", 0)
+							self.events.put(("status", f"Summarizing {folded} older messages..."))
+							summarize(conversation, history, cut, self.contextSize * 6 // 10)
+							conversation["context"] = chatTokens(apiMessages({"messages": history, "summary": conversation["summary"]}, systemPrompt))
+							self.events.put(("chat_compacted", conversation["id"]))
+							answer = f"Summarized {folded} older messages. The model now sees them as a summary and the last {len(history) - cut} messages word for word."
+					if goal:
+						goal.answer = answer
+					emit("content", answer)
+					self.events.put(("chat_done", (session, {}, time.monotonic() - started, "", usage.totals())))
+					return
 				if command:
 					reply = plugins.manage(command)
 					if goal:
@@ -720,6 +741,11 @@ class ChatGeneration:
 					summarize(conversation, history, cut, self.contextSize * 6 // 10)
 					self.events.put(("chat_compacted", conversation["id"]))
 				timings: dict = streamChat(apiMessages({"messages": history, "summary": conversation.get("summary")}, systemPrompt) if cut else messages, self.stopEvent, lambda kind, text: self.events.put(("chat_delta", (conversation["id"], kind, text))), approve, self.contextSize, conversation["id"], desktop, goal, runtime)
+				try:
+					# For the composer's meter: what the next request starts from, counted the way compaction counts it, plus this reply.
+					conversation["context"] = chatTokens(apiMessages({"messages": history, "summary": conversation.get("summary")}, systemPrompt)) + timings.get("predicted_n", 0)
+				except (OSError, ValueError, TypeError, http.client.HTTPException):
+					conversation.pop("context", None)
 				self.events.put(("chat_done", (conversation["id"], timings, time.monotonic() - started, "", usage.totals())))
 			except coding_tools.Cancelled as cancelled:
 				self.events.put(("chat_delta", (conversation["id"], "content", str(cancelled))))
@@ -950,6 +976,7 @@ class ChatGeneration:
 		if value[3] or self.stopEvent.is_set():
 			counts["partial"] += 1
 		conversation["usage"] = dict(counts)
+		self.showContext()
 		timings: dict = value[1]
 		reply: dict = conversation["messages"][-1]
 		if goal:

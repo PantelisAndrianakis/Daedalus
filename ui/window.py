@@ -193,6 +193,8 @@ class Launcher(Theme, Dialogs, Sidebar, Composer, SettingsPanel, ConversationSto
 				self.write(str(value))
 			elif kind == "status":
 				self.refreshModelLabel()
+				# The context size arrives with the model, so the meter can only be drawn now.
+				self.showContext()
 				self.status.config(text=str(value))
 				if not self.chatBusy and not self.pendingSend:
 					self.showChatStatus(f"Model: {value}", transient=True)
@@ -241,6 +243,14 @@ class Launcher(Theme, Dialogs, Sidebar, Composer, SettingsPanel, ConversationSto
 					except OSError:
 						self.goal.reason = "Could not save checkpoint. Check disk space and permissions."
 						self.stopGenerating()
+			elif kind == "chat_context":
+				counted: dict | None = self.findConversation(value[0])
+				# A chat not saved yet (still a draft) is only reachable as the open one.
+				if counted is None and self.current and self.current["id"] == value[0]:
+					counted = self.current
+				if counted is not None and counted.get("context") is None:
+					counted["context"] = value[1]
+					self.showContext()
 			elif kind == "chat_compacted":
 				compacted: dict | None = self.findConversation(str(value))
 				if compacted is not None:
