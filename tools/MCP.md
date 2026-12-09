@@ -21,4 +21,19 @@ Call `mcp_list` without arguments for server names. Pass `server` to inspect too
 
 The tools of every configured server are also offered to the model directly, named `mcp_SERVER_TOOL`, so it can call them like built-in tools without listing first. The first message after Daedalus starts, or after `mcp.json` changes, asks once to start the servers and read their tool lists; declining keeps their tools out until the file changes or Daedalus restarts. Each call is reviewed like `mcp_call`. At most 40 tools are offered, and a server that fails to list is skipped.
 
-The client supports tools over standard input and output only. It does not provide sampling, roots or elicitation.
+A remote server is named by its address in place of `command`, with optional headers for an access token:
+
+```json
+{
+	"mcpServers": {
+		"hosted": {
+			"url": "https://example.com/mcp",
+			"headers": {"Authorization": "Bearer YOUR_TOKEN"}
+		}
+	}
+}
+```
+
+The address must be `https`; plain `http` is accepted for `localhost` only. Redirects are refused so the headers never reach another host. Whatever the model sends to a remote server leaves this computer. The token sits in `mcp.json` as plain text, so keep that file private.
+
+The client supports tools only, over standard input and output or the Streamable HTTP transport. It does not provide sampling, roots or elicitation, does not sign in with OAuth and does not use the older HTTP+SSE transport.

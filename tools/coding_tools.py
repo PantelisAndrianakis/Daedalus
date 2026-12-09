@@ -191,7 +191,7 @@ def mcpTools(approve: Callable[[str, str], bool], stop: threading.Event) -> set[
 			return set()
 		try:
 			servers: list[str] = json.loads(_mcp.request({}, stop))
-			if not servers or not approve("mcp_list", "Start MCP servers to load their tools: " + ", ".join(servers) + "\n\nEach server is a program from " + str(config) + " and runs with your account permissions. Declining keeps their tools out of this session."):
+			if not servers or not approve("mcp_list", "Start MCP servers to load their tools: " + ", ".join(servers) + "\n\nEach server is a program or a remote address from " + str(config) + ". Programs run with your account permissions; what you send to a remote server leaves this computer. Declining keeps their tools out of this session."):
 				return set()
 		except (OSError, ValueError, KeyError, TypeError) as error:
 			_logs.record("tools", "MCP configuration unreadable", error)
