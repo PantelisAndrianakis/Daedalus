@@ -1,4 +1,5 @@
 """Chat layout, transcript, draft controls and permissions."""
+import ctypes
 import http.client
 import re
 import subprocess
@@ -469,17 +470,29 @@ class Composer:
 		self.queueFrame: tk.Frame = tk.Frame(inputFrame, bg=PANEL)
 
 		def layoutComposer(event: tk.Event) -> None:
+			if self.welcome.winfo_manager() == "place":
+				self.welcome.place_configure(y=-(event.height + 24) // 2)
 			width: int = min(780, event.width - 4)
 			left: int = (event.width - width) // 2
 			right: int = left + width
 			extra: int = event.height - 134
 			composer.itemconfigure(box, height=72 + extra)
 			composer.delete("outline")
-			roundedPanel(composer, left, 2, right, 132 + extra, 30, "#101014", "#24242a")
-			roundedPanel(composer, left + 5, 43, right - 5, 127 + extra, 23, PANEL, "#38383f")
+			# Both panels are painted at four times the size and scaled down, which smooths the curves that canvas polygons draw stepped.
+			skin: Image.Image = Image.new("RGB", (event.width * 4, event.height * 4), WORKSPACE)
+			pen: ImageDraw.ImageDraw = ImageDraw.Draw(skin)
+			pen.rounded_rectangle((left * 4, 8, right * 4, (132 + extra) * 4), 104, "#101014", "#24242a", 4)
+			pen.rounded_rectangle(((left + 5) * 4, 172, (right - 5) * 4, (127 + extra) * 4), 80, PANEL, "#38383f", 4)
+			# Tk shows an image only while Python holds a reference to it.
+			self.composerSkin: ImageTk.PhotoImage = ImageTk.PhotoImage(skin.reduce(4))
+			composer.create_image(0, 0, image=self.composerSkin, anchor="nw", tags="outline")
 			for window, y in ((contextBox, 24), (box, 86 + extra / 2)):
 				composer.coords(window, event.width // 2, y)
 				composer.itemconfigure(window, width=max(1, width - 38))
+			if IS_WINDOWS:
+				# Cut the canvas window itself to the panel's rounded shape, so the transcript shows through the corners. The system owns the region once set.
+				# ponytail: Windows only; elsewhere the corners stay square in the background colour.
+				ctypes.windll.user32.SetWindowRgn(composer.winfo_id(), ctypes.windll.gdi32.CreateRoundRectRgn(left - 1, 1, right + 2, event.height, 50, 50), True)
 
 		composer.bind("<Configure>", layoutComposer, add="+")
 		self.input: tk.Text = tk.Text(inputFrame, height=2, width=1, wrap="word", font=(UI_FONT, 11), bg=PANEL, fg=TEXT, insertbackground=TEXT, selectbackground="#364963", bd=0, padx=4, pady=5)
@@ -748,7 +761,7 @@ class Composer:
 		if not self.current["messages"]:
 			self.retryButton.pack_forget()
 			self.transcriptScroll.pack_forget()
-			self.welcome.place(relx=0.5, rely=0.57, anchor="center")
+			self.welcome.place(relx=0.5, rely=0.5, y=-(self.composer.winfo_reqheight() + 24) // 2, anchor="center")
 			self.welcome.lift()
 		else:
 			self.welcome.place_forget()

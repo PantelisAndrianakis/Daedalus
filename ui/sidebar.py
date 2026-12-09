@@ -80,7 +80,7 @@ class Sidebar:
 		self.chatSearch: tk.StringVar = tk.StringVar()
 		# Which projects were collapsed before the search opened them all; None while no search runs.
 		self.searchClosed: set[str] | None = None
-		searchBox: ttk.Entry = ttk.Entry(sidebar, textvariable=self.chatSearch, style="Settings.TEntry")
+		searchBox: ttk.Entry = ttk.Entry(sidebar, textvariable=self.chatSearch, style="Sidebar.TEntry")
 		searchBox.pack(fill="x", pady=(0, 8))
 		searchHint: tk.Label = tk.Label(searchBox, text="Search chats", bg=ttk.Style().lookup("TEntry", "fieldbackground") or SHELL, fg=MUTED, font=(UI_FONT, 9), cursor="xterm")
 		searchHint.place(x=6, rely=0.5, anchor="w")

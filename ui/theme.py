@@ -3,6 +3,8 @@ import re
 import tkinter as tk
 from tkinter import ttk
 
+from PIL import Image, ImageDraw, ImageTk
+
 from core.config import IS_WINDOWS, UI_FONT
 
 SHELL: str = "#121215"
@@ -118,4 +120,12 @@ class Theme:
 			style.layout(control, [("Settings.field", {"sticky": "nsew", "children": children})])
 			style.configure(control, padding=(10, 8), arrowsize=14, arrowcolor=MUTED, background=WORKSPACE, insertcolor=TEXT)
 
+		for key, outline in (("search", PANEL), ("searchFocus", EDGE)):
+			surface: Image.Image = Image.new("RGB", (128, 128), SHELL)
+			ImageDraw.Draw(surface).rounded_rectangle((0, 0, 127, 127), radius=32, fill=PANEL, outline=outline, width=4)
+			images[key] = ImageTk.PhotoImage(surface.resize((32, 32), Image.Resampling.LANCZOS))
+
+		style.element_create("Sidebar.field", "image", images["search"], ("focus", images["searchFocus"]), border=9, padding=0, width=16, height=16, sticky="nsew")
+		style.layout("Sidebar.TEntry", [("Sidebar.field", {"sticky": "nsew", "children": [("Entry.padding", {"sticky": "nsew", "children": [("Entry.textarea", {"sticky": "nsew"})]})]})])
+		style.configure("Sidebar.TEntry", padding=(10, 8), background=SHELL, fieldbackground=PANEL, insertcolor=TEXT)
 		style.configure("Selected.Action.TButton", anchor="w", background=SHELL)
