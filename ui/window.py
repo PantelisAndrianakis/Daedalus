@@ -385,6 +385,12 @@ class Launcher(Theme, Dialogs, Sidebar, Composer, SettingsPanel, ConversationSto
 					value[0].pop("suggestion", None)
 				else:
 					value[0]["suggestion"] = value[1]
+					# The chat was saved when its reply ended, before this line existed. Saved again so the suggestion is there after a restart; not for a chat deleted meanwhile, which a save would bring back.
+					if self.findConversation(value[2]["id"]) is value[2] and value[0] in value[2]["messages"]:
+						try:
+							self.saveConversation(value[2])
+						except OSError as error:
+							_logs.failure("daedalus", "Cannot save the chat with its suggestion", error)
 				if self.current["messages"] and self.current["messages"][-1] is value[0]:
 					self.suggestReply()
 			elif kind == "recap":

@@ -1203,11 +1203,11 @@ class ChatGeneration:
 			def suggest() -> None:
 				try:
 					answer: str = postJson("/v1/chat/completions", {"messages": [{"role": "user", "content": SUGGEST_PROMPT + ending}], "max_tokens": 40, "temperature": 0.3, "chat_template_kwargs": {"enable_thinking": False}}, 60)["choices"][0]["message"]["content"]
-					self.events.put(("suggestion", (reply, suggestionOf(answer))))
+					self.events.put(("suggestion", (reply, suggestionOf(answer), conversation)))
 				except (OSError, ValueError, KeyError, IndexError, TypeError, AttributeError, http.client.HTTPException) as error:
 					_logs.record("daedalus", "No suggestion from the model", error)
 					# None gives the reply back to the fixed hints.
-					self.events.put(("suggestion", (reply, None)))
+					self.events.put(("suggestion", (reply, None, conversation)))
 
 			# Empty while the model writes, so the box does not show a fixed hint first and then change it.
 			reply["suggestion"] = ""
