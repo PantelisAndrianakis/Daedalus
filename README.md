@@ -90,7 +90,9 @@ Every model Daedalus can use is listed in `models/models.json`, keyed by its Hug
 
 Daedalus can read replies aloud: switch on Settings, System, Read aloud and pick a voice. It uses the voices installed in Windows (espeak on Linux), so nothing is downloaded; Escape, a new message or the microphone stops the reading. The model can also speak or save narration as a WAV file with `text_to_speech`.
 
-For fine-tuning, Daedalus can keep its runs as training data. Settings, Generation, Training data records every finished local reply as one line of `projects/trajectories/<year>-<month>.jsonl`: system prompt, request, each tool call with its result and the answer, in the chat-completions shape with the offered `tools`. Chats you already have export from the right-click menu, Export for training, as plain request and reply turns.
+To try another direction without losing a chat, right-click it and choose Fork: a copy opens in the same project and the original stays as it is.
+
+For fine-tuning, Daedalus can keep its runs as training data. Settings, Generation, Training data records every finished local reply as one line of `projects/trajectories/<year>-<month>.jsonl`: system prompt, request, each tool call with its result and the answer, in the chat-completions shape with the offered `tools`. Chats you already have export from the right-click menu, Export, as plain request and reply turns.
 
 Each project with a working folder has a task board: right-click the project and choose Task board. Cards sit in the columns todo, doing, blocked, review and done; move them with the arrows or let the model run the board with the `kanban` tool while it works. The board and `task_list` show the same tasks.
 

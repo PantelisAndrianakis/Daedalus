@@ -1,4 +1,5 @@
 """Project tree, conversation navigation and drag and drop."""
+import copy
 import json
 import os
 import shutil
@@ -574,15 +575,15 @@ class Sidebar:
 	def exportTraining(self, row: str) -> None:
 		"""Write the chat, or every chat of the project, to a JSONL file of user and assistant turns."""
 		members: set[str] = {item[5:] for item in self.chatList.get_children(row)} if row.startswith("group:") else {row[5:]}
-		chosen: str = filedialog.asksaveasfilename(parent=self.root, title="Export for training", defaultextension=".jsonl", initialfile="daedalus-chats.jsonl", filetypes=[("JSON Lines", "*.jsonl")])
+		chosen: str = filedialog.asksaveasfilename(parent=self.root, title="Export", defaultextension=".jsonl", initialfile="daedalus-chats.jsonl", filetypes=[("JSON Lines", "*.jsonl")])
 		if not chosen:
 			return
 		try:
 			written: int = trajectories.export([chat for chat in self.conversations if chat["id"] in members], Path(chosen))
 		except OSError as error:
-			self.prompt("Export for training", f"Cannot write the file: {error}")
+			self.prompt("Export", f"Cannot write the file: {error}")
 			return
-		self.prompt("Export for training", f"Wrote {written} chat" + ("" if written == 1 else "s") + f" to {chosen}. Each line holds one chat's requests and replies; stopped and failed replies are left out. Saved chats keep no tool calls: switch on Settings, Generation, Training data to record those from now on.")
+		self.prompt("Export", f"Wrote {written} chat" + ("" if written == 1 else "s") + f" to {chosen}. Each line holds one chat's requests and replies; stopped and failed replies are left out. Saved chats keep no tool calls: switch on Settings, Generation, Training data to record those from now on.")
 
 	def onChatMenu(self, event: tk.Event) -> None:
 		row: str = self.chatList.identify_row(event.y)
@@ -593,12 +594,12 @@ class Sidebar:
 		if self.chatBusy:
 			labels = ["Statistics"]
 		elif group:
-			labels = ["New conversation", "Statistics", "Export for training"]
+			labels = ["New conversation", "Statistics", "Export"]
 			if row[6:]:
 				labels.append("Edit project")
 				labels.append("Task board")
 		else:
-			labels = ["Rename", "Move to...", "Statistics", "Export for training", "Delete"]
+			labels = ["Rename", "Fork", "Move to...", "Statistics", "Export", "Delete"]
 		choice: int | None = self.popup(event.x_root, event.y_root, labels)
 		if choice is None:
 			return
@@ -606,7 +607,7 @@ class Sidebar:
 		if action == "Statistics":
 			self.showStatistics(row)
 			return
-		if action == "Export for training":
+		if action == "Export":
 			self.exportTraining(row)
 			return
 		if group:
@@ -622,6 +623,8 @@ class Sidebar:
 		self.onSelectChat(event)
 		if action == "Rename":
 			self.renameChat()
+		elif action == "Fork":
+			self.forkChat()
 		elif action == "Move to...":
 			destinations: list[str] = [*self.projects, ""]
 			index: int | None = self.popup(event.x_root, event.y_root, [name or "Ungrouped" for name in destinations])
@@ -629,6 +632,31 @@ class Sidebar:
 				self.moveChat(row[5:], destinations[index])
 		elif action == "Delete":
 			self.deleteChat()
+
+	def forkChat(self) -> None:
+		"""Copy the open chat into a new one in the same project and open the copy, to try another direction while the original stays as it is."""
+		if self.current is None or self.current not in self.conversations or self.chatBusy:
+			return
+		project: str = self.chatPath(self.current["id"]).parent.name
+		fork: dict = copy.deepcopy(self.current)
+		# The copy starts its own statistics and queue, and Telegram keeps talking to the original.
+		for key in ("usage", "queued", "telegram"):
+			fork.pop(key, None)
+		fork.update(id=datetime.now().strftime("%Y%m%d-%H%M%S-") + os.urandom(2).hex(), title=self.current["title"] + " (fork)", created=nowIso(), updated=nowIso())
+		if project in self.projects:
+			self.projects[project].append(fork["id"])
+		try:
+			self.saveConversation(fork)
+		except OSError as error:
+			if project in self.projects:
+				self.projects[project].remove(fork["id"])
+			self.prompt("Cannot fork conversation", str(error))
+			return
+		self.conversations.insert(0, fork)
+		self.refreshList()
+		self.chatList.selection_set("chat:" + fork["id"])
+		self.chatList.see("chat:" + fork["id"])
+		self.onSelectChat(None)
 
 	def renameChat(self) -> None:
 		if self.current is None or self.current not in self.conversations:
