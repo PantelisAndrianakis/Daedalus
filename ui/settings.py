@@ -127,7 +127,7 @@ class SettingsPanel:
 		for wheel in ("<MouseWheel>", "<Button-4>", "<Button-5>"):
 			root.bind(wheel, scrollSettings, add="+")
 
-		for title, icon in (("Local model", "◇"), ("Server", "▤"), ("Generation", "✦"), ("Providers", "◎"), ("MCP", "⇄"), ("Memory", "❖"), ("Skills", "✎"), ("Schedule", "◷"), ("System", "⚙")):
+		for title, icon in (("Local model", "◇"), ("Server", "▤"), ("Generation", "✦"), ("Providers", "◎"), ("MCP", "⇄"), ("Memory", "❖"), ("Skills", "✎"), ("Schedule", "◷"), ("Gateway", "✉"), ("System", "⚙")):
 			link: ttk.Button = ttk.Button(nav, text=f"{icon}    {title}", width=17, style="Section.TButton", cursor="hand2", command=lambda name=title: selectPage(name))
 			link.pack(fill="x", pady=2)
 			links[title] = link
@@ -469,6 +469,20 @@ class SettingsPanel:
 		ttk.Button(skills, text="Save skill", style="Apply.TButton", cursor="hand2", command=self.saveSkill).grid(row=7, column=2, sticky="e", pady=8)
 		self.skillNote: tk.Label = tk.Label(skills, text="Click edit beside a skill to load it here. Saving under an existing name replaces that skill.", bg=WORKSPACE, fg=MUTED, font=(UI_FONT, 9), wraplength=410, justify="left")
 		self.skillNote.grid(row=8, column=0, columnspan=3, sticky="w")
+
+		gateway: tk.Frame = pages["Gateway"]
+		section(gateway, 0, "Telegram")
+		tk.Label(gateway, text="Message Daedalus from your phone. Create a bot with @BotFather in Telegram and paste its token here. Send /start to your bot: it answers with your chat id, which you enter below. Only the chats listed here are answered. Each request runs in a chat on this PC with that chat's usual approval rules; an approval can be answered from Telegram with yes, no or always. Requests, replies and approval texts pass through Telegram's servers. Daedalus must be open.", bg=WORKSPACE, fg=MUTED, font=(UI_FONT, 9), wraplength=410, justify="left").grid(row=1, column=0, columnspan=3, sticky="w")
+		self.telegramOn: tk.BooleanVar = tk.BooleanVar(value=self.settings["telegram_on"])
+		self.telegramToken: tk.StringVar = tk.StringVar(value=self.settings["telegram_token"])
+		self.telegramChats: tk.StringVar = tk.StringVar(value=self.settings["telegram_chats"])
+		toggle(gateway, 2, "Answer Telegram messages", self.telegramOn)
+		# Kept as plain text in settings.json, like the tokens in mcp.json.
+		field(gateway, 3, "Bot token", self.telegramToken).configure(show="\u2022")
+		field(gateway, 4, "Allowed chat ids", self.telegramChats)
+		ttk.Button(gateway, text="Apply", style="Apply.TButton", cursor="hand2", command=self.saveFromUi).grid(row=5, column=2, sticky="e", pady=8)
+		self.gatewayNote: tk.Label = tk.Label(gateway, text="Off.", bg=WORKSPACE, fg=MUTED, font=(UI_FONT, 9), wraplength=410, justify="left")
+		self.gatewayNote.grid(row=6, column=0, columnspan=3, sticky="w")
 
 		schedule: tk.Frame = pages["Schedule"]
 		section(schedule, 0, "Scheduled tasks")
@@ -1149,12 +1163,16 @@ class SettingsPanel:
 			state = "zoomed"
 
 		memoryWas: bool = self.settings["memory"]
+		gatewayWas: tuple = (self.settings["telegram_on"], self.settings["telegram_token"], self.settings["telegram_chats"])
 		embedWas: str = self.settings["embed_file"]
 		embedRepo, embedFile, _embedSize = EMBED_MODELS.get(self.embedModel.get(), (self.settings["embed_repo"], embedWas, ""))
 		self.settings = {
 			"window_state": state,
 			"remember_chat": remember,
 			"remote_terminals": self.settings["remote_terminals"],
+			"telegram_on": self.telegramOn.get(),
+			"telegram_token": self.telegramToken.get().strip(),
+			"telegram_chats": self.telegramChats.get().strip(),
 			"autonomous": self.autonomous,
 			"desktop_full": self.settings["desktop_full"] is True,
 			"goal_enabled": self.settings["goal_enabled"] is True,
@@ -1203,6 +1221,8 @@ class SettingsPanel:
 			self.settings[role + "_alignment"] = value
 			self.view.tag_configure(role, justify=ALIGNMENTS[value])
 		saveSettings(self.settings)
+		if gatewayWas != (self.settings["telegram_on"], self.settings["telegram_token"], self.settings["telegram_chats"]):
+			self.startGateway()
 		if self.settings["memory"] and (not memoryWas or embedFile != embedWas):
 			# Another model: the server is started again with it, and offers the download when it is missing.
 			self.embedder.stop()

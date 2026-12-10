@@ -70,6 +70,10 @@ DEFAULTS: dict = {
 	"last_chat": "",
 	"auto_update": True,
 	"sandbox_shell": False,
+	# The Telegram gateway: on or off, the bot's token, and the chat ids allowed to talk to it, separated by commas.
+	"telegram_on": False,
+	"telegram_token": "",
+	"telegram_chats": "",
 	# Remote terminals for run_remote, name to target: "ssh user@host:port", "docker container" or "wsl distribution".
 	"remote_terminals": {},
 	# Long-term memory: chats, facts and wiki pages are indexed and the relevant ones are sent with each request.

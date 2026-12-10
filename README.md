@@ -90,6 +90,8 @@ Every model Daedalus can use is listed in `models/models.json`, keyed by its Hug
 
 Daedalus can read replies aloud: switch on Settings, System, Read aloud and pick a voice. It uses the voices installed in Windows (espeak on Linux), so nothing is downloaded; Escape, a new message or the microphone stops the reading. The model can also speak or save narration as a WAV file with `text_to_speech`.
 
+The Telegram gateway lets you message Daedalus from your phone. Create a bot with @BotFather, paste its token in Settings, Gateway, send `/start` to the bot and enter the chat id it answers with. Requests from the allowed chats run on the PC and the reply comes back in Telegram; `/new` starts a new chat and `/stop` stops the running reply. A tool that needs approval asks in Telegram too: answer `yes`, `no` or `always`. Messages pass through Telegram's servers, and Daedalus must be open.
+
 Remote terminals let the model run shell commands somewhere else with `run_remote`: another machine over SSH, a running Docker container or a WSL distribution. Add them in Settings, Server, Remote terminals as `ssh user@host:port`, `docker container` or `wsl Ubuntu`; each has a test link. Commands ask for approval like local ones. SSH signs in with a key only, never a password prompt.
 
 Skills are procedures written once and followed in later chats, for jobs that come up again. Write them in Settings, Skills, or say "save how we did this as a skill" after a job that worked and review what the model wrote. Their names and descriptions go with every request and the model loads the one that fits. Each is a `SKILL.md` in `~/.daedalus/skills/<name>/`, the format plugin skills use, so a skill folder copied there works too.

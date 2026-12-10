@@ -534,16 +534,23 @@ class ChatGeneration:
 			if ask:
 				decision: queue.Queue = queue.Queue()
 				self.events.put(("review", (name, detail, decision, team)))
-				while self.team is team and not self.stopEvent.is_set():
-					try:
-						answer: bool | str = decision.get(timeout=0.1)
-						if not answer:
-							return False
-						if answer == "always":
-							allowed.add(name)
-						break
-					except queue.Empty:
-						continue
+				# A request that came from Telegram can be approved from there as well as on the PC.
+				if self.gateway is not None and self.gatewayTurn == conversation["id"] and "telegram" in conversation:
+					self.pendingApproval = decision
+					self.gateway.send(conversation["telegram"], "Approval needed. Answer yes, no or always here, or on the PC.\n\n" + name.replace("_", " ").capitalize() + "\n" + detail[:3000])
+				try:
+					while self.team is team and not self.stopEvent.is_set():
+						try:
+							answer: bool | str = decision.get(timeout=0.1)
+							if not answer:
+								return False
+							if answer == "always":
+								allowed.add(name)
+							break
+						except queue.Empty:
+							continue
+				finally:
+					self.pendingApproval = None
 
 			if self.team is not team or self.stopEvent.is_set():
 				return False
@@ -556,6 +563,8 @@ class ChatGeneration:
 					raise coding_tools.Cancelled("Stopped.")
 				decision: queue.Queue = queue.Queue()
 				self.events.put(("review", ("ask_user", (question, options, multiple), decision, team)))
+				if self.gateway is not None and self.gatewayTurn == conversation["id"] and "telegram" in conversation:
+					self.gateway.send(conversation["telegram"], "A question is waiting on the PC and can only be answered there:\n\n" + question)
 				while self.team is team and not self.stopEvent.is_set():
 					try:
 						answer = decision.get(timeout=0.1)
@@ -1079,6 +1088,10 @@ class ChatGeneration:
 				reply["content"] = str(value[3])
 		conversation["updated"] = nowIso()
 		self.saveConversation(conversation)
+		if self.gatewayTurn == conversation["id"]:
+			self.gatewayTurn = ""
+			if self.gateway is not None and "telegram" in conversation:
+				self.gateway.send(conversation["telegram"], reply["content"] or (f"Failed: {value[3]}" if value[3] else "Stopped." if self.stopEvent.is_set() else "Done, with nothing to say."))
 		if self.settings.get("speak_replies") and not value[3] and not self.stopEvent.is_set() and reply["content"]:
 			try:
 				voice.speak(reply["content"], self.settings["speak_voice"])

@@ -21,6 +21,7 @@ from chat.attachments import AttachmentControls
 from chat.conversations import ConversationStore, chatTitle, loadConversations
 from chat.generation import ChatGeneration
 from chat import recall, schedules
+from chat.gateway import Telegram, chatIds
 from chat.providers import ProviderControls
 from ui.glow import Glow
 from core.embedder import Embedder
@@ -60,6 +61,12 @@ class Launcher(Theme, Dialogs, Sidebar, Composer, SettingsPanel, ConversationSto
 		self.recalled: dict[str, set[int]] = {}
 		self.embedder: Embedder = Embedder(self.settings, self.events)
 		self.draftProject: str = ""
+		# The Telegram gateway: messages waiting for an idle window, chats whose next message starts a new chat, the chat whose running reply goes back to Telegram, and the approval a Telegram answer may settle.
+		self.gateway: Telegram | None = None
+		self.gatewayInbox: list[tuple[int, str]] = []
+		self.gatewayNew: set[int] = set()
+		self.gatewayTurn: str = ""
+		self.pendingApproval: queue.Queue | None = None
 		self.dragRow: str = ""
 		self.dropRow: str = ""
 		self.unread: set[str] = set()
@@ -160,6 +167,8 @@ class Launcher(Theme, Dialogs, Sidebar, Composer, SettingsPanel, ConversationSto
 		root.after(100, self.pump)
 		root.after(60000, self.maintainLogs)
 		root.after(20000, self.runSchedules)
+		root.after(1500, self.runGateway)
+		self.startGateway()
 		# Escape stops a reply that is being read out.
 		root.bind("<Escape>", lambda event: voice.hush(), add="+")
 		last: str = self.settings["last_chat"] if self.rememberChat.get() else ""
@@ -197,6 +206,78 @@ class Launcher(Theme, Dialogs, Sidebar, Composer, SettingsPanel, ConversationSto
 			self.showChatStatus(_logs.warning)
 		self.refreshAges()
 		self.root.after(60000, self.maintainLogs)
+
+	def startGateway(self) -> None:
+		"""Start the Telegram gateway as Settings has it, replacing a running one."""
+		if self.gateway:
+			self.gateway.stop()
+			self.gateway = None
+		if not self.settings["telegram_on"]:
+			self.gatewayNote.configure(text="Off.")
+			return
+		try:
+			allowed: set[int] = chatIds(self.settings["telegram_chats"])
+		except ValueError as error:
+			self.gatewayNote.configure(text=str(error))
+			return
+		if not self.settings["telegram_token"]:
+			self.gatewayNote.configure(text="Enter the bot token, then Apply.")
+			return
+		self.gatewayNote.configure(text="Connecting...")
+		self.gateway = Telegram(self.settings["telegram_token"], allowed, self.events)
+		self.gateway.start()
+
+	def onGateway(self, chat: int, text: str) -> None:
+		"""A message from an allowed Telegram chat: an answer to a waiting approval, a command, or a request to queue."""
+		gateway: Telegram | None = self.gateway
+		if gateway is None or chat not in gateway.allowed:
+			return
+		word: str = text.lower()
+		mine: bool = self.chatBusy and self.busyChat is not None and self.busyChat["id"] == self.gatewayTurn and self.busyChat.get("telegram") == chat
+		approvals: dict[str, bool | str] = {"yes": True, "y": True, "ok": True, "no": False, "n": False, "always": "always"}
+		if mine and self.pendingApproval is not None and word in approvals:
+			self.pendingApproval.put(approvals[word])
+			self.pendingApproval = None
+			# The same question is open on the PC; it was just answered.
+			if self.reviewWindow:
+				self.reviewWindow.destroy()
+				self.reviewWindow = None
+		elif word == "/stop":
+			if mine:
+				self.stopGenerating()
+			gateway.send(chat, "Stopped." if mine else "Nothing of yours is running.")
+		elif word == "/new":
+			self.gatewayNew.add(chat)
+			gateway.send(chat, "Your next message starts a new chat.")
+		elif word in ("/start", "/help"):
+			gateway.send(chat, "Daedalus is listening. Write a request and the reply comes back here. /new starts a new chat, /stop stops the running reply. When a tool needs approval, answer yes, no or always.")
+		elif len(self.gatewayInbox) >= 20:
+			gateway.send(chat, "Too many requests are waiting. Try again later.")
+		else:
+			self.gatewayInbox.append((chat, text))
+			if self.chatBusy:
+				gateway.send(chat, "Another reply is running. Yours is next.")
+
+	def runGateway(self) -> None:
+		"""Send the oldest waiting Telegram request, in the chat that Telegram chat last used or a new one."""
+		self.root.after(1500, self.runGateway)
+		# ponytail: like a scheduled task, a request waits for an idle window and an empty message box, then the window switches to its chat.
+		if not self.gatewayInbox or self.gateway is None or self.chatBusy or self.pendingSend or self.readingDrop or self.pendingImages or self.pendingDocuments or self.input.get("1.0", "end-1c").strip() or self.root.grab_current():
+			return
+		chat, text = self.gatewayInbox.pop(0)
+		earlier: list[dict] = [] if chat in self.gatewayNew else [conversation for conversation in self.conversations if conversation.get("telegram") == chat]
+		self.gatewayNew.discard(chat)
+		row: str = "chat:" + max(earlier, key=lambda conversation: conversation["updated"])["id"] if earlier else ""
+		if row and self.chatList.exists(row):
+			self.chatList.selection_set(row)
+			self.onSelectChat(None)
+		else:
+			self.newChat()
+			self.current["telegram"] = chat
+			self.current["title"] = "Telegram: " + chatTitle(text)
+		self.gatewayTurn = self.current["id"]
+		_logs.record("daedalus", "Telegram request started")
+		self.sendText(text)
 
 	def runSchedules(self) -> None:
 		"""Send the scheduled request that is due, in a new chat of its project."""
@@ -287,6 +368,10 @@ class Launcher(Theme, Dialogs, Sidebar, Composer, SettingsPanel, ConversationSto
 						self.renderConversation()
 			elif kind == "llama_tag":
 				self.llamaTag.set(str(value))
+			elif kind == "gateway":
+				self.onGateway(value[0], value[1])
+			elif kind == "gateway_status":
+				self.gatewayNote.configure(text=value)
 			elif kind == "remote_test":
 				self.remoteNote.configure(text=value, fg=MUTED)
 			elif kind == "voices":
@@ -354,6 +439,8 @@ class Launcher(Theme, Dialogs, Sidebar, Composer, SettingsPanel, ConversationSto
 		if self.closing:
 			return
 		voice.hush()
+		if self.gateway:
+			self.gateway.stop()
 		if self.desktop and self.desktop.revoked.is_set():
 			self.settings["desktop_full"] = False
 		self.closing = True
