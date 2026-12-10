@@ -79,7 +79,7 @@ With the local model, **Context** beside the Goal button shows how full the mode
 
 Chats, attachments and long-term memory (`memory.db`) live in `projects/` (each chat's images sit in a folder named after it, ending in `.images`), settings in `settings.json`, indexes and edit snapshots in `~/.daedalus/` and logs, kept for seven days, in `logs/`. Keep personal data out of public copies.
 
-Every model Daedalus can use is listed in `models/models.json`, keyed by its Hugging Face repository, and you can add your own of any kind. Chat models are added from Settings by typing a repository. The other kinds are entries with a `type`, and each one you add appears in its picker in Settings, Local model after a restart:
+Every model Daedalus can use is listed in `models/models.json`, keyed by its Hugging Face repository, and you can add your own of any kind. Chat models are added from Settings by typing a repository. The other kinds are added with the form at the bottom of Settings, Local model, or by hand as entries with a `type`:
 
 ```json
 "someone/nomic-embed-text-v1.5-GGUF": {"type": "embedding", "name": "Nomic v1.5", "file": "nomic-embed-text-v1.5.Q8_0.gguf", "download_gb": 0.15},

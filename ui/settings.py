@@ -262,29 +262,33 @@ class SettingsPanel:
 		self.embedNote: tk.Label = tk.Label(local, bg=WORKSPACE, fg=MUTED, font=(UI_FONT, 9), wraplength=410, justify="left")
 		self.embedNote.grid(row=26, column=1, columnspan=2, sticky="w")
 		self.mediaNote: dict[str, tk.Label] = {}
+		self.mediaBox: dict[str, ttk.Combobox] = {}
 		for row, kind in ((18, "image"), (21, "video")):
 			section(local, row, f"{kind.capitalize()} generation")
 			mediaBox: ttk.Combobox = field(local, row + 1, f"{kind.capitalize()} model", self.mediaModel[kind], mediagen.choices(kind), True)
 			mediaBox.grid_configure(columnspan=1)
+			self.mediaBox[kind] = mediaBox
 			mediaBox.bind("<<ComboboxSelected>>", lambda event: self.refreshMediaNotes())
 			ttk.Button(local, text="Download", style="Action.TButton", command=lambda kind=kind: self.downloadMedia(kind)).grid(row=row + 1, column=2, padx=(8, 0), sticky="ew")
 			self.mediaNote[kind] = tk.Label(local, bg=WORKSPACE, fg=MUTED, font=(UI_FONT, 9), wraplength=410, justify="left")
 			self.mediaNote[kind].grid(row=row + 2, column=1, columnspan=2, sticky="w")
-		section(local, 27, "Add a speech or embedding model")
+		section(local, 27, "Add a model")
 		self.addKind: tk.StringVar = tk.StringVar(value="Embedding")
 		self.addRepo: tk.StringVar = tk.StringVar()
 		self.addName: tk.StringVar = tk.StringVar()
 		self.addFile: tk.StringVar = tk.StringVar()
-		field(local, 28, "Kind", self.addKind, ["Embedding", "Speech"], True)
+		field(local, 28, "Kind", self.addKind, ["Embedding", "Speech", "Image", "Video"], True)
 		field(local, 29, "Hugging Face repository", self.addRepo)
 		field(local, 30, "Name in the list", self.addName)
 		field(local, 31, "GGUF file (embedding, when the repository has several)", self.addFile)
 		addActions: tk.Frame = tk.Frame(local, bg=WORKSPACE)
-		addActions.grid(row=32, column=1, columnspan=2, sticky="e", pady=8)
+		self.addFps: tk.StringVar = tk.StringVar()
+		field(local, 32, "Frames per second (video, 16 when empty)", self.addFps)
+		addActions.grid(row=33, column=1, columnspan=2, sticky="e", pady=8)
 		ttk.Button(addActions, text="Remove by name", style="Action.TButton", cursor="hand2", command=self.removeListedModel).pack(side="left", padx=(0, 8))
 		ttk.Button(addActions, text="Add model", style="Apply.TButton", cursor="hand2", command=self.addModel).pack(side="left")
-		self.addNote: tk.Label = tk.Label(local, text="An embedding model is one GGUF file run by llama.cpp. A speech model is a Whisper model converted for CTranslate2. Both are saved in models/models.json.", bg=WORKSPACE, fg=MUTED, font=(UI_FONT, 9), wraplength=410, justify="left")
-		self.addNote.grid(row=33, column=0, columnspan=3, sticky="w")
+		self.addNote: tk.Label = tk.Label(local, text="An embedding model is one GGUF file run by llama.cpp. A speech model is a Whisper model converted for CTranslate2. An image or video model is a repository with a workflow.dgl that stable-diffusion.cpp runs on this computer, so add only repositories you trust. All are saved in models/models.json.", bg=WORKSPACE, fg=MUTED, font=(UI_FONT, 9), wraplength=410, justify="left")
+		self.addNote.grid(row=34, column=0, columnspan=3, sticky="w")
 		self.refreshMediaNotes()
 
 		server: tk.Frame = pages["Server"]
@@ -466,12 +470,16 @@ class SettingsPanel:
 			# ponytail: models.json is keyed by repository, so one repository is one model. A second file of the same repository needs a copy of the repository.
 			self.addNote.configure(text="That repository is already listed as another kind of model.", fg="#e0a070")
 			return
+		fps: str = self.addFps.get().strip()
+		if kind == "video" and fps and not (fps.isdigit() and 1 <= int(fps) <= 120):
+			self.addNote.configure(text="Frames per second is a whole number from 1 to 120.", fg="#e0a070")
+			return
 		self.addNote.configure(text="Checking the repository...", fg=MUTED)
 		file: str = self.addFile.get().strip()
 
 		def work() -> None:
 			try:
-				self.events.put(("model_lookup", (kind, repo, name, lookupModel(kind, repo, file))))
+				self.events.put(("model_lookup", (kind, repo, name, lookupModel(kind, repo, file) | ({"fps": int(fps or 16)} if kind == "video" else {}))))
 			except Exception as error:
 				_logs.record("daedalus", "Model lookup failed", error)
 				self.events.put(("model_lookup", (kind, repo, name, str(error) or type(error).__name__)))
@@ -489,8 +497,8 @@ class SettingsPanel:
 		self.media[parseRepo(repo)[0]] = {"type": kind, "name": name, **found}
 		if not self.saveModelList():
 			return
-		self.addNote.configure(text=f"Added {name} ({sizeLabel(found)}). Pick it in the {'Speech' if kind == 'speech' else 'Embedding'} model list above; it downloads on first use.", fg=MUTED)
-		for variable in (self.addRepo, self.addName, self.addFile):
+		self.addNote.configure(text=f"Added {name} ({sizeLabel(found)}). Pick it in the {kind.capitalize()} model list above; it downloads on first use.", fg=MUTED)
+		for variable in (self.addRepo, self.addName, self.addFile, self.addFps):
 			variable.set("")
 
 	def removeListedModel(self) -> None:
@@ -500,7 +508,7 @@ class SettingsPanel:
 		if repo is None:
 			self.addNote.configure(text="Type the name of a listed model of that kind to remove it.", fg="#e0a070")
 			return
-		if self.media[repo]["name"] == (self.listenModel.get() if kind == "speech" else self.embedModel.get()) or sum(1 for item in self.media.values() if item["type"] == kind) == 1:
+		if self.media[repo]["name"] == {"speech": self.listenModel, "embedding": self.embedModel, **self.mediaModel}[kind].get() or sum(1 for item in self.media.values() if item["type"] == kind) == 1:
 			self.addNote.configure(text="That model is the one in use, or the last of its kind. Pick another first.", fg="#e0a070")
 			return
 		del self.media[repo]
@@ -508,7 +516,7 @@ class SettingsPanel:
 			self.addNote.configure(text=f"Removed {name} from the list. Its downloaded files stay in the models folder.", fg=MUTED)
 
 	def saveModelList(self) -> bool:
-		"""Write models.json and show its speech and embedding entries in the two pickers at once."""
+		"""Write models.json and show its entries in the four pickers at once."""
 		try:
 			writeJson(self.modelsPath, {**self.catalog, **self.media})
 		except OSError as error:
@@ -521,6 +529,11 @@ class SettingsPanel:
 		EMBED_MODELS.update({name: (item["repo"], item["file"], sizeLabel(item)) for name, item in mediaModels("embedding").items()})
 		self.listenBox["values"] = [f"{name}  ({size})" for name, (repo, revision, size) in voice.LISTEN_MODELS.items()]
 		self.embedBox["values"] = [f"{name}  ({size})" for name, (repo, file, size) in EMBED_MODELS.items()]
+		for kind, box in self.mediaBox.items():
+			mediagen.MODELS[kind].clear()
+			mediagen.MODELS[kind].update(mediaModels(kind))
+			box["values"] = mediagen.choices(kind)
+		self.refreshMediaNotes()
 		return True
 
 	def refreshMemory(self) -> None:

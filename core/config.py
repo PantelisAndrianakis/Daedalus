@@ -159,6 +159,11 @@ def mediaModels(kind: str) -> dict[str, dict]:
 			continue
 		if kind == "embedding" and (not isinstance(item.get("file"), str) or not item["file"].endswith(".gguf") or "/" in item["file"] or "\\" in item["file"]):
 			continue
+		if kind in ("image", "video"):
+			if not isinstance(item.get("revision"), str):
+				continue
+			# What the pickers and Auto read; a hand-written entry may leave these out.
+			item = {"license": "see the repository", "download_gb": 0, "min_vram_gb": 0, "min_ram_gb": 0, **item}
 		models[item["name"]] = {**item, "repo": repo}
 	return models
 

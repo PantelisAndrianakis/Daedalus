@@ -57,7 +57,7 @@ def repoFiles(repo: str) -> dict[str, int]:
 		return safeFiles({item["rfilename"]: item.get("size", 0) for item in json.load(response)["siblings"]})
 
 def lookupModel(kind: str, repo: str, file: str) -> dict:
-	"""What a models.json entry needs beyond its name, read from Hugging Face: the file and size of an embedding model, or the pinned revision and size of a speech model."""
+	"""What a models.json entry needs beyond its name, read from Hugging Face: the file and size of an embedding model, or the pinned revision and size of a speech, image or video model."""
 	repo, _ = parseRepo(repo)
 	with urllib.request.urlopen(urllib.request.Request(f"https://huggingface.co/api/models/{repo}?blobs=true", headers=hfHeaders()), timeout=60) as response:
 		info: dict = json.load(response)
@@ -72,6 +72,12 @@ def lookupModel(kind: str, repo: str, file: str) -> dict:
 				raise ValueError("Fill in the GGUF file with one of: " + ", ".join(choices[:12]))
 			file = choices[0]
 		return {"file": file, "download_gb": round(sizes[file] / 1e9, 3)}
+	if kind in ("image", "video"):
+		# stable-diffusion.cpp runs the workflow.dgl of the repository; without one there is nothing to run.
+		if "workflow.dgl" not in sizes:
+			raise ValueError("Not a Daedalus image or video model: the repository needs a workflow.dgl, as the built-in models have.")
+		licence: object = (info.get("cardData") or {}).get("license")
+		return {"revision": info["sha"], "license": licence if isinstance(licence, str) else "see the repository", "download_gb": round(sum(sizes.values()) / 1e9, 1), "min_vram_gb": 0, "min_ram_gb": 0}
 	if "model.bin" not in sizes or "config.json" not in sizes:
 		raise ValueError("Not a CTranslate2 Whisper model: the repository needs model.bin and config.json.")
 	return {"revision": info["sha"], "download_gb": round(sum(sizes.values()) / 1e9, 3)}
