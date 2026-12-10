@@ -284,11 +284,16 @@ class SettingsPanel:
 		addActions: tk.Frame = tk.Frame(local, bg=WORKSPACE)
 		self.addFps: tk.StringVar = tk.StringVar()
 		field(local, 32, "Frames per second (video, 16 when empty)", self.addFps)
-		addActions.grid(row=33, column=1, columnspan=2, sticky="e", pady=8)
+		# Auto picks an image or video model only on a PC that meets both; empty means any PC.
+		self.addVram: tk.StringVar = tk.StringVar()
+		self.addRam: tk.StringVar = tk.StringVar()
+		field(local, 33, "Minimum VRAM in GB (image, video)", self.addVram)
+		field(local, 34, "Minimum RAM in GB (image, video)", self.addRam)
+		addActions.grid(row=35, column=1, columnspan=2, sticky="e", pady=8)
 		ttk.Button(addActions, text="Remove by name", style="Action.TButton", cursor="hand2", command=self.removeListedModel).pack(side="left", padx=(0, 8))
 		ttk.Button(addActions, text="Add model", style="Apply.TButton", cursor="hand2", command=self.addModel).pack(side="left")
 		self.addNote: tk.Label = tk.Label(local, text="An embedding model is one GGUF file run by llama.cpp. A speech model is a Whisper model converted for CTranslate2. An image or video model is a repository with a workflow.dgl that stable-diffusion.cpp runs on this computer, so add only repositories you trust. All are saved in models/models.json.", bg=WORKSPACE, fg=MUTED, font=(UI_FONT, 9), wraplength=410, justify="left")
-		self.addNote.grid(row=34, column=0, columnspan=3, sticky="w")
+		self.addNote.grid(row=36, column=0, columnspan=3, sticky="w")
 		self.refreshMediaNotes()
 
 		server: tk.Frame = pages["Server"]
@@ -474,12 +479,21 @@ class SettingsPanel:
 		if kind == "video" and fps and not (fps.isdigit() and 1 <= int(fps) <= 120):
 			self.addNote.configure(text="Frames per second is a whole number from 1 to 120.", fg="#e0a070")
 			return
+		needs: dict[str, float] = {}
+		if kind in ("image", "video"):
+			try:
+				needs = {"min_vram_gb": float(self.addVram.get().strip() or 0), "min_ram_gb": float(self.addRam.get().strip() or 0)}
+			except ValueError:
+				needs = {"min_vram_gb": -1}
+			if not all(0 <= amount <= 1024 for amount in needs.values()):
+				self.addNote.configure(text="Minimum VRAM and RAM are numbers of GB from 0 to 1024, or empty.", fg="#e0a070")
+				return
 		self.addNote.configure(text="Checking the repository...", fg=MUTED)
 		file: str = self.addFile.get().strip()
 
 		def work() -> None:
 			try:
-				self.events.put(("model_lookup", (kind, repo, name, lookupModel(kind, repo, file) | ({"fps": int(fps or 16)} if kind == "video" else {}))))
+				self.events.put(("model_lookup", (kind, repo, name, lookupModel(kind, repo, file) | needs | ({"fps": int(fps or 16)} if kind == "video" else {}))))
 			except Exception as error:
 				_logs.record("daedalus", "Model lookup failed", error)
 				self.events.put(("model_lookup", (kind, repo, name, str(error) or type(error).__name__)))
@@ -498,7 +512,7 @@ class SettingsPanel:
 		if not self.saveModelList():
 			return
 		self.addNote.configure(text=f"Added {name} ({sizeLabel(found)}). Pick it in the {kind.capitalize()} model list above; it downloads on first use.", fg=MUTED)
-		for variable in (self.addRepo, self.addName, self.addFile, self.addFps):
+		for variable in (self.addRepo, self.addName, self.addFile, self.addFps, self.addVram, self.addRam):
 			variable.set("")
 
 	def removeListedModel(self) -> None:
