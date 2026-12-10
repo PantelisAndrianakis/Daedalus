@@ -783,6 +783,8 @@ class Composer:
 		title: str = self.current["title"] if self.current["messages"] else "Ungrouped"
 		draft: bool = not self.current["messages"]
 		self.chatTitle.config(text=self.draftProject or title, image=self.projectArrow if draft else "", compound="right", cursor="hand2" if draft else "", takefocus=draft)
+		# A redraw draws the running reply whole; its next words start a new live stretch.
+		self.formatLive(True)
 		self.view.configure(state="normal")
 		self.view.delete("1.0", "end")
 		self.activityMessages: list[dict] = []
@@ -1232,10 +1234,45 @@ class Composer:
 		# Follow new text only when the reader is already at the bottom, so scrolling up to read stays put.
 		atBottom: bool = self.view.yview()[1] >= 0.999
 		self.view.configure(state="normal")
+		if self.liveOffset is None:
+			# A stretch of reply text starts here: after the activity row, a diff, a screenshot or a redraw of the chat.
+			self.liveOffset = len(self.busyChat["messages"][-1]["content"]) - len(text)
+			self.view.mark_set("liveText", "end-1c")
+			self.view.mark_gravity("liveText", "left")
+		# The new words show at once as typed; the stretch is drawn again with its formatting a moment later.
 		self.view.insert("end", text, tags)
 		self.view.configure(state="disabled")
 		if atBottom:
 			self.view.yview_moveto(1.0)
+		if self.liveTimer is None:
+			self.liveTimer = self.root.after(150, self.formatLive)
+
+	def formatLive(self, close: bool = False) -> None:
+		"""Draw the running stretch of the reply again from its Markdown. close ends the stretch, before something else is added below it."""
+		if self.liveTimer is not None:
+			self.root.after_cancel(self.liveTimer)
+			self.liveTimer = None
+		if self.liveOffset is None:
+			return
+		offset: int = self.liveOffset
+		if close:
+			self.liveOffset = None
+		if not self.chatBusy or self.busyChat is not self.current or "liveText" not in self.view.mark_names():
+			self.liveOffset = None
+			return
+		top: float = self.view.yview()[0]
+		atBottom: bool = self.view.yview()[1] >= 0.999
+		self.view.configure(state="normal")
+		self.view.delete("liveText", "end-1c")
+		# ponytail: pictures are left as their text line until the reply ends; drawing one again every 150 ms would read the file each time.
+		# ponytail: the whole stretch is drawn again each time, so a very long reply costs more per redraw. Draw only from its last blank line if typing out gets slow.
+		insertMarkdown(self.view, self.busyChat["messages"][-1]["content"][offset:].lstrip("\n"), "assistant")
+		# The next words go on typing at the end of the last line, not on a line of their own.
+		if not close and self.view.compare("end-2c", ">", "liveText"):
+			self.view.delete("end-2c")
+		self.view.configure(state="disabled")
+		# Reading further up stays where it is.
+		self.view.yview_moveto(1.0 if atBottom else top)
 
 	def showFind(self, event: tk.Event | None = None) -> str | None:
 		if not self.findBar.winfo_viewable():

@@ -81,6 +81,9 @@ class Launcher(Theme, Dialogs, Sidebar, Composer, SettingsPanel, ConversationSto
 		self.stopEvent: threading.Event = threading.Event()
 		self.goal: Goal | None = None
 		self.goalArmed: bool = False
+		# Where the stretch of reply text being typed out starts in the reply's content, and the timer that formats it.
+		self.liveOffset: int | None = None
+		self.liveTimer: str | None = None
 		# Plan first: replies investigate and plan, with every changing tool switched off. Not kept across restarts.
 		self.planning: bool = False
 		self.chatBusy: bool = False

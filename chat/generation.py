@@ -473,6 +473,8 @@ class ChatGeneration:
 		self.chatBusy = True
 		self.chatStarted = time.monotonic()
 		self.liveChars = 0
+		# A reply that ended in a chat that was not on screen leaves its stretch open.
+		self.formatLive(True)
 		self.dotFrame = -1
 		self.dotSecond = -1
 		self.root.after(40, self.tickActivity, self.chatStarted)
@@ -1038,6 +1040,7 @@ class ChatGeneration:
 			if file:
 				reply.setdefault("files", {})[str(len(reply["captures"]) - 1)] = file
 			if conversation is self.current:
+				self.formatLive(True)
 				self.view.configure(state="normal")
 				self.renderCapture(url, video, file)
 				self.view.configure(state="disabled")
@@ -1046,6 +1049,7 @@ class ChatGeneration:
 		if value[1] == "plan":
 			reply["plan"] = value[2]
 			if conversation is self.current:
+				self.formatLive(True)
 				self.view.configure(state="normal")
 				self.showPlan(reply)
 				self.view.configure(state="disabled")
@@ -1053,6 +1057,7 @@ class ChatGeneration:
 		if value[1] == "changes":
 			reply.setdefault("diffs", []).append(value[2])
 			if conversation is self.current:
+				self.formatLive(True)
 				atBottom: bool = self.view.yview()[1] >= 0.999
 				self.view.configure(state="normal")
 				self.renderDiff(value[2])
