@@ -1,5 +1,6 @@
 """Long-term memory: every chat, saved fact and wiki page in one SQLite file, found again by words and by meaning."""
 import hashlib
+import http.client
 import json
 import math
 import re
@@ -214,30 +215,47 @@ def remember(project: str, chatId: str, fact: str, forget: bool, everywhere: boo
 	PENDING.set()
 	return ("Remembered for this project: " if project else "Remembered about the user, for every project: ") + fact
 
-def learn(project: str, chatId: str, facts: list) -> int:
-	"""Store facts taken from a finished exchange. They start half trusted; being found again raises that, time lowers it."""
+def learn(project: str, chatId: str, facts: list, judge: Callable[[str, list[str]], list[int]] | None = None) -> int:
+	"""Store facts taken from a finished exchange. They start half trusted; being found again raises that, time lowers it. judge is given a new fact and the learned facts close to it, and names by position the ones it replaces: those are removed, so a changed mind does not leave both."""
+	global _matrix
 	added: int = 0
 	now: float = time.time()
 	LEARNED[chatId] = []
+	checked: list[tuple[str, float, str]] = []
+	retired: set[int] = set()
+	for fact in facts[:3]:
+		if not isinstance(fact, str):
+			continue
+		# "User: " marks a fact about the person, which holds in every project.
+		home: str = project
+		if fact[:5].casefold() == "user:":
+			home = ""
+			fact = fact[5:]
+		# "Rule: " marks a correction the user made: believed from the start.
+		trust: float = 0.5
+		if fact.lstrip()[:5].casefold() == "rule:":
+			trust = 0.9
+			fact = fact.lstrip()[5:]
+		try:
+			fact = checkFact(fact)
+		except ValueError:
+			continue
+		checked.append((home, trust, fact))
+		if judge is None:
+			continue
+		# Asked outside the lock: the judge is a model call, and recall for the next request must not wait on it.
+		# A rule is the user's own correction: only another rule may replace it, never a fact picked up in passing.
+		near: list[dict] = [item for item in find(fact, limit=12, gated=False) if item["kind"] == "fact" and item["role"] == "learned" and item["project"] == home and item["text"].casefold() != fact.casefold() and (trust >= RULE_TRUST or item["trust"] < RULE_TRUST)][:4]
+		if near:
+			try:
+				retired.update(near[number - 1]["id"] for number in judge(fact, [item["text"] for item in near]) if isinstance(number, int) and 1 <= number <= len(near))
+			except (OSError, ValueError, KeyError, IndexError, TypeError, AttributeError, http.client.HTTPException):
+				pass
 	with LOCK:
 		db: sqlite3.Connection = connect()
-		for fact in facts[:3]:
-			if not isinstance(fact, str):
-				continue
-			# "User: " marks a fact about the person, which holds in every project.
-			home: str = project
-			if fact[:5].casefold() == "user:":
-				home = ""
-				fact = fact[5:]
-			# "Rule: " marks a correction the user made: believed from the start.
-			trust: float = 0.5
-			if fact.lstrip()[:5].casefold() == "rule:":
-				trust = 0.9
-				fact = fact.lstrip()[5:]
-			try:
-				fact = checkFact(fact)
-			except ValueError:
-				continue
+		for rowId in retired:
+			db.execute("DELETE FROM memories WHERE id = ? AND kind = 'fact' AND role = 'learned'", (rowId,))
+		for home, trust, fact in checked:
 			existing: tuple | None = db.execute("SELECT id FROM memories WHERE kind = 'fact' AND lower(text) = lower(?)", (fact,)).fetchone()
 			if existing is not None:
 				# Said again: more likely true.
@@ -246,6 +264,8 @@ def learn(project: str, chatId: str, facts: list) -> int:
 			LEARNED[chatId].append(db.execute("INSERT INTO memories(kind, project, chat, position, role, text, created, used, trust) VALUES ('fact', ?, ?, 0, 'learned', ?, ?, ?, ?)", (home, chatId, fact, now, now, trust)).lastrowid)
 			added += 1
 		db.commit()
+		if retired:
+			_matrix = None
 	if added:
 		PENDING.set()
 	return added
@@ -404,7 +424,7 @@ def find(query: str, chatId: str = "", skip: set[int] | None = None, limit: int 
 			elif row[0] == "wiki":
 				weight = 1.2
 			score = (score % 1 + (0.02 if score >= 1 else 0)) * weight * (0.5 + 0.5 * math.pow(2, -(now - row[6]) / 86400 / HALF_LIFE))
-			found.append({"id": rowId, "kind": row[0], "project": row[1], "chat": row[2], "role": row[3], "text": row[4], "created": row[5], "score": score})
+			found.append({"id": rowId, "kind": row[0], "project": row[1], "chat": row[2], "role": row[3], "text": row[4], "created": row[5], "trust": row[7], "score": score})
 	found.sort(key=lambda item: item["score"], reverse=True)
 	return found[:limit]
 
@@ -547,7 +567,18 @@ if __name__ == "__main__":
 	assert doubt("c") == 1 and [line.split(",")[0] for line in notes("c", "Alpha", "anything at all here", {}, set()) if line.startswith(("Rule of this project", "About the user"))] == ["Rule of this project"] and doubt("c") == 0
 	# A plain fact learned from a reply goes with that reply.
 	assert learn("Alpha", "c", ["The staging server listens on port 9000."]) == 1 and doubt("c") == 1
+	# A changed mind: the judge names the old fact, which goes; a judge that fails changes nothing.
+	learn("Beta", "d", ["The project builds with the make tool."])
+	asked: list = []
+	assert learn("Beta", "d", ["The project builds with the ninja tool, not make."], lambda fact, near: asked.append(near) or [1, 9, "x"]) == 1 and asked == [["The project builds with the make tool."]]
+	assert [text for project, kind, role, text, trust, rowId in overview() if project == "Beta"] == ["The project builds with the ninja tool, not make."]
+	assert learn("Beta", "d", ["The project builds its tests with the ninja tool too."], lambda fact, near: [][1]) == 1 and len([1 for row in overview() if row[0] == "Beta"]) == 2
+	# A rule is not offered to the judge for a plain fact, only for another rule.
+	learn("Gamma", "d", ["Rule: Commit messages in this project are written in English."])
+	asked.clear()
+	assert learn("Gamma", "d", ["Commit messages in this project are written in Greek."], lambda fact, near: asked.append(near) or [1]) == 1 and asked == [] and learn("Gamma", "d", ["Rule: Commit messages in this project are written in Greek, not English."], lambda fact, near: asked.append(near) or [n for n, text in enumerate(near, 1) if "English." in text]) == 1
+	assert sorted(text for project, kind, role, text, trust, rowId in overview() if project == "Gamma") == ["Commit messages in this project are written in Greek, not English.", "Commit messages in this project are written in Greek."]
 	deleteChat("a")
-	assert not find("sandbox crashes startup", "b") and counts()["fact"] == 5
+	assert not find("sandbox crashes startup", "b") and counts()["fact"] == 9
 	close()
 	print("recall ok")
