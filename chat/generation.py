@@ -852,7 +852,7 @@ class ChatGeneration:
 		try:
 			with tempfile.TemporaryDirectory(prefix="daedalus-") as folder:
 				plugins = services.get("plugins")
-				observeEdits: bool = bool(plugins and any(set(item["permissions"]).intersection(("hook:PreToolUse", "hook:PostToolUse", "hook:PostToolUseFailure")) for item in plugins.items))
+				observeEdits: bool = bool(plugins and any(set(item["permissions"]).intersection(("hook:PreToolUse", "hook:PostToolUse", "hook:PostToolUseFailure")) for item in plugins.items) or set(plugins.userEvents).intersection(("PreToolUse", "PostToolUse", "PostToolUseFailure")))
 				native: bool = autonomous and goal is None and not observeEdits
 				command: list[str] = cliCommand(model, folder, native)
 				while True:

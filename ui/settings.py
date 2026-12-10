@@ -1,5 +1,6 @@
 """Settings pages, model selection and provider configuration."""
 import json
+import os
 import re
 import shlex
 import shutil
@@ -14,7 +15,7 @@ from tkinter import ttk
 
 from urllib.parse import urlsplit
 
-from tools import _remote, _skills, _logs, _mcp, coding_tools
+from tools import _plugin_turn, _remote, _skills, _logs, _mcp, coding_tools
 from core import mediagen, voice
 from core import server as localServer
 
@@ -360,6 +361,15 @@ class SettingsPanel:
 		toggle(generation, 12, "Save every finished local reply as a trajectory", self.saveTrajectories)
 		tk.Label(generation, text="Each run is one line of projects/trajectories/<year>-<month>.jsonl: the system prompt, your request, every tool call with its result and the answer, in the chat format fine-tuning tools read. Pictures are left out. Stopped and failed replies are not kept; cloud models are not recorded. To export chats you already have, right-click a chat or project and choose Export.", bg=WORKSPACE, fg=MUTED, font=(UI_FONT, 9), wraplength=410, justify="left").grid(row=13, column=1, columnspan=2, sticky="w")
 		tk.Label(generation, text="Commands can change files only in the working folder and the chat's temporary folder. Reading and the network stay open. Installs that write elsewhere fail. Cloud providers' own tools are not covered.", bg=WORKSPACE, fg=MUTED, font=(UI_FONT, 9), wraplength=410, justify="left").grid(row=10, column=0, columnspan=3, sticky="w")
+		section(generation, 14, "Hooks")
+		tk.Label(generation, text="Your own commands, run when something happens in a chat: before or after a tool call (PreToolUse, PostToolUse, PostToolUseFailure), when you send a message (UserPromptSubmit), when a chat starts (SessionStart), before compaction (PreCompact) and when a reply ends (Stop). Write them in hooks/hooks.json in the folder below, in the format Claude Code plugins use; commands run in Bash as you. A hook that exits with an error blocks the step. After every change to the file, press Trust: a file changed by anything else does not run.", bg=WORKSPACE, fg=MUTED, font=(UI_FONT, 9), wraplength=410, justify="left").grid(row=15, column=1, columnspan=2, sticky="w")
+		self.hooksNote: tk.Label = tk.Label(generation, bg=WORKSPACE, fg=TEXT, font=(UI_FONT, 9), wraplength=410, justify="left")
+		self.hooksNote.grid(row=16, column=1, columnspan=2, sticky="w", pady=(6, 2))
+		hookButtons: tk.Frame = tk.Frame(generation, bg=WORKSPACE)
+		hookButtons.grid(row=17, column=1, columnspan=2, sticky="w")
+		ttk.Button(hookButtons, text="Open folder", style="Action.TButton", cursor="hand2", command=self.openHooks).pack(side="left")
+		ttk.Button(hookButtons, text="Trust", style="Action.TButton", cursor="hand2", command=self.trustHooks).pack(side="left", padx=6)
+		self.refreshHooks()
 
 		cloud: tk.Frame = pages["Providers"]
 		section(cloud, 0, "Chat model")
@@ -842,6 +852,40 @@ class SettingsPanel:
 				view.insert("end", "\n")
 		view.configure(state="disabled")
 
+	def refreshHooks(self) -> None:
+		sha, events = _plugin_turn.userHooks()
+		file: Path = _plugin_turn.USER_ROOT / "hooks" / "hooks.json"
+		if not sha:
+			self.hooksNote.configure(text=f"No hooks: {file} is missing or not valid.", fg=MUTED)
+		elif sha == self.settings.get("hooks_sha", ""):
+			self.hooksNote.configure(text="Running: " + (", ".join(events) or "the file has no hooks") + f". {file}", fg=TEXT)
+		else:
+			self.hooksNote.configure(text="Not running: the file changed since you trusted it, or was never trusted. It has hooks for " + (", ".join(events) or "nothing") + f". {file}", fg="#e0a070")
+
+	def openHooks(self) -> None:
+		"""Show the hooks folder, with an empty hooks file to start from when there is none."""
+		folder: Path = _plugin_turn.USER_ROOT / "hooks"
+		try:
+			folder.mkdir(parents=True, exist_ok=True)
+			if not (folder / "hooks.json").exists():
+				(folder / "hooks.json").write_text('{\n\t"hooks": {\n\t}\n}\n', encoding="utf-8")
+			if IS_WINDOWS:
+				os.startfile(folder)
+			else:
+				subprocess.Popen(["xdg-open", str(folder)])
+		except OSError as error:
+			self.hooksNote.configure(text=f"Cannot open {folder}: {error}", fg="#e0a070")
+			return
+		self.refreshHooks()
+
+	def trustHooks(self) -> None:
+		sha: str = _plugin_turn.userHooks()[0]
+		if not sha:
+			self.refreshHooks()
+			return
+		self.storeControl("hooks_sha", sha)
+		self.refreshHooks()
+
 	def purgeMemory(self) -> None:
 		if not self.prompt("Purge all memories", "Delete every saved fact, learned fact and wiki page of every project? This cannot be undone. Your chats are not deleted; they are indexed again so they can still be found.", "Purge"):
 			return
@@ -1175,6 +1219,7 @@ class SettingsPanel:
 			"remember_chat": remember,
 			"remote_terminals": self.settings["remote_terminals"],
 			"save_trajectories": self.saveTrajectories.get(),
+			"hooks_sha": self.settings.get("hooks_sha", ""),
 			"telegram_on": self.telegramOn.get(),
 			"telegram_token": self.telegramToken.get().strip(),
 			"telegram_chats": self.telegramChats.get().strip(),

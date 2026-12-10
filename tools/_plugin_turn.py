@@ -1,4 +1,5 @@
 """Route explicit plugin requests and lifecycle events for one chat turn."""
+import hashlib
 import json
 import re
 import shlex
@@ -7,9 +8,26 @@ import threading
 from collections.abc import Callable
 from pathlib import Path
 
+from core.config import loadSettings
+
 from . import _plugin_exec
-from ._plugins import Manager, document
+from ._plugins import EVENTS, Manager, document
 from .coding_tools import Cancelled
+
+# The user's own hooks live in USER_ROOT/hooks/hooks.json, in the format plugin hooks use.
+USER_ROOT: Path = Path.home() / ".daedalus"
+
+def userHooks() -> tuple[str, list[str]]:
+	"""The fingerprint of the user's hooks file and the events it has hooks for; ("", []) without a readable file. Hooks run only while the fingerprint is the one the user trusted in Settings, so a file changed by anything else stops running."""
+	try:
+		data: bytes = (USER_ROOT / "hooks" / "hooks.json").read_bytes()
+		hooks: object = json.loads(data.decode("utf-8-sig"))["hooks"]
+	except (OSError, ValueError, KeyError, TypeError):
+		return "", []
+	if not isinstance(hooks, dict):
+		return "", []
+	# ponytail: SessionEnd is left out, it needs the plugin manager's session tracking. Add when someone needs it.
+	return hashlib.sha256(data).hexdigest(), [event for event in EVENTS if event != "SessionEnd" and hooks.get(event)]
 
 def direct(text: str) -> str:
 	text = text.strip()
@@ -27,6 +45,9 @@ class Turn:
 		self.activity = activity
 		self.items: list[dict] = [item for item in manager.list() if item["enabled"]]
 		self.checked: bool = False
+		self.userSha: str = loadSettings().get("hooks_sha", "")
+		found: tuple[str, list[str]] = userHooks()
+		self.userEvents: list[str] = found[1] if found[0] and found[0] == self.userSha else []
 
 	def confirm(self, detail: str) -> None:
 		if self.stop.is_set() or not self.approve("plugin_permission", detail) or self.stop.is_set():
@@ -128,6 +149,20 @@ class Turn:
 				return result
 			if result:
 				output.append(result)
+		# The user's own hooks run after the plugins', and only from the file as it was trusted.
+		if event in self.userEvents and userHooks()[0] == self.userSha:
+			mine: tuple = (self.session, "", self.userSha)
+			if event == "SessionStart" and mine in self.manager.sessions:
+				result = self.manager.sessions[mine]
+			else:
+				self.activity("my hooks / " + key)
+				result = _plugin_exec.execute(USER_ROOT, key, dict(session_id=self.session, **kwargs), self.stop)
+				if event == "SessionStart" and not result.startswith("Blocked:"):
+					self.manager.sessions[mine] = result
+			if result.startswith("Blocked:"):
+				return result
+			if result:
+				output.append(result)
 		return "\n".join(output)
 
 	def search(self, query: str, count: int | None = None) -> str:
@@ -212,7 +247,7 @@ class Turn:
 		return "\n".join(notes), ""
 
 	def checksReply(self) -> bool:
-		return any("hook:Stop" in item["permissions"] for item in self.items)
+		return "Stop" in self.userEvents or any("hook:Stop" in item["permissions"] for item in self.items)
 
 	def finish(self, answer: str) -> str:
 		result = self.hook("Stop", reply=answer, stop_hook_active=self.checked)
