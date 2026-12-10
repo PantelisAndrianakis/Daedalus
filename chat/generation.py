@@ -452,6 +452,9 @@ def streamChat(messages: list[dict], stopEvent: threading.Event, onDelta: Callab
 				return timings
 			if len(result) > budget // 2:
 				result = result[:budget // 2] + "\n[output truncated]"
+			# A failure the user met before comes back with what was learned then, so it is not worked out twice.
+			if services.get("pastFix"):
+				result += services["pastFix"](result)
 			messages.append({"role": "tool", "tool_call_id": call["id"], "content": result})
 			coding_tools.recordResult(call["function"], result, active, reads, messages[-1], "content")
 			onDelta("activity", call["function"]["name"] + (" · " + result[:160] if result.startswith(("Tool failed", "Exit ", "Edited ", "Created ")) else " · done"))
@@ -508,6 +511,16 @@ class ChatGeneration:
 		runtime["fullAccess"] = fullAccess
 		# Resolved per call so a chat moved to another project mid-run writes to its current project.
 		if self.settings.get("memory"):
+			fixesShown: set[int] = set()
+
+			def pastFix(failure: str) -> str:
+				try:
+					return recall.pastFix(failure, conversation["id"], fixesShown)
+				except (sqlite3.Error, OSError, ValueError, http.client.HTTPException) as error:
+					_logs.failure("daedalus", "Memory lookup for a failed tool did not work", error)
+					return ""
+
+			runtime["pastFix"] = pastFix
 			runtime["remember"] = lambda fact, forget, everywhere=False: recall.remember(self.chatPath(conversation["id"]).parent.name, conversation["id"], fact, forget, everywhere)
 		# Filled by streamChat and written by onChatDone. Cloud CLIs run their own loop, which Daedalus does not see.
 		self.trajectory = {} if self.settings.get("save_trajectories") and model == LOCAL_MODEL else None
@@ -961,6 +974,8 @@ class ChatGeneration:
 					# ponytail: guard only against overflowing a cloud context (about 128k tokens); raise if providers grow.
 					if len(result) > 200000:
 						result = result[:200000] + "\n[output truncated]"
+					if runtime.get("pastFix"):
+						result += runtime["pastFix"](result)
 					self.events.put(("chat_delta", (conversationId, "activity", call["name"] + (" · " + result[:160] if result.startswith(("Tool failed", "Exit ", "Edited ", "Created ")) else " · done"))))
 					steps.append({"tool": call["name"], "arguments": request["arguments"], "result": result})
 					coding_tools.recordResult(call, result, active, reads, steps[-1], "result")
