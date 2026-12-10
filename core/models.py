@@ -56,6 +56,26 @@ def repoFiles(repo: str) -> dict[str, int]:
 	with urllib.request.urlopen(urllib.request.Request(f"https://huggingface.co/api/models/{repo}?blobs=true", headers=hfHeaders()), timeout=60) as response:
 		return safeFiles({item["rfilename"]: item.get("size", 0) for item in json.load(response)["siblings"]})
 
+def lookupModel(kind: str, repo: str, file: str) -> dict:
+	"""What a models.json entry needs beyond its name, read from Hugging Face: the file and size of an embedding model, or the pinned revision and size of a speech model."""
+	repo, _ = parseRepo(repo)
+	with urllib.request.urlopen(urllib.request.Request(f"https://huggingface.co/api/models/{repo}?blobs=true", headers=hfHeaders()), timeout=60) as response:
+		info: dict = json.load(response)
+	sizes: dict[str, int] = {item["rfilename"]: item.get("size") or 0 for item in info["siblings"]}
+	if kind == "embedding":
+		# Only files at the top of the repository: the entry stores a bare file name.
+		choices: list[str] = [name for name in safeFiles(sizes) if "/" not in name]
+		if not choices:
+			raise ValueError("This repository holds no GGUF file.")
+		if file not in choices:
+			if file or len(choices) > 1:
+				raise ValueError("Fill in the GGUF file with one of: " + ", ".join(choices[:12]))
+			file = choices[0]
+		return {"file": file, "download_gb": round(sizes[file] / 1e9, 3)}
+	if "model.bin" not in sizes or "config.json" not in sizes:
+		raise ValueError("Not a CTranslate2 Whisper model: the repository needs model.bin and config.json.")
+	return {"revision": info["sha"], "download_gb": round(sum(sizes.values()) / 1e9, 3)}
+
 def isMmproj(name: str) -> bool:
 	return "mmproj" in os.path.basename(name).lower()
 

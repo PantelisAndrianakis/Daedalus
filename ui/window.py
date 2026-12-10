@@ -263,6 +263,8 @@ class Launcher(Theme, Dialogs, Sidebar, Composer, SettingsPanel, ConversationSto
 						self.renderConversation()
 			elif kind == "llama_tag":
 				self.llamaTag.set(str(value))
+			elif kind == "model_lookup":
+				self.onModelLookup(value)
 			elif kind == "mcp_test":
 				self.mcpStatus[value[0]] = value[1]
 				self.refreshMcp()
