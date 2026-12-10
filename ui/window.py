@@ -86,6 +86,7 @@ class Launcher(Theme, Dialogs, Sidebar, Composer, SettingsPanel, ConversationSto
 		self.liveTimer: str | None = None
 		# The edits in the chat whose changed lines the reader opened.
 		self.openDiffs: set[tuple[str, str]] = set()
+		self.replyTip: tk.Label | None = None
 		# Plan first: replies investigate and plan, with every changing tool switched off. Not kept across restarts.
 		self.planning: bool = False
 		self.chatBusy: bool = False

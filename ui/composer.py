@@ -28,6 +28,10 @@ from core.embedder import EMBED_MODELS
 from core.config import IS_WINDOWS, LOCAL_MODEL, SETTINGS_PATH, UI_FONT, loadSettings, writeJson
 from core import mediagen, voice
 from core.server import serverReady
+ICON_FONT: str = "Segoe MDL2 Assets"
+# Copy, Fork and Regenerate in that font, and the tick shown after a copy.
+ICONS: dict[str, str] = {"Copy": "\ue8c8", "Fork": "\uf003", "Regenerate": "\ue72c", "Copied": "\ue73e"}
+
 from ui.theme import EDGE, MONO_FONT, MUTED, PANEL, SHELL, TEXT, WORKSPACE, insertMarkdown, roundedPanel
 
 # Windows Tk uses Mod1 for Num Lock and a separate flag for Alt.
@@ -430,6 +434,9 @@ class Composer:
 		self.view.tag_bind("activityRow", "<Button-1>", self.toggleActivity)
 		self.view.tag_configure("stats", foreground="#8a8f98", font=(UI_FONT, 8))
 		self.view.tag_configure("replyAction", foreground="#8a8f98", font=(UI_FONT, 8), spacing1=2, spacing3=8)
+		# The icons under a reply come from the icon font Windows ships; without it the row shows words.
+		if ICON_FONT in font.families(self.root):
+			self.view.tag_configure("replyIcon", font=(ICON_FONT, 10))
 		self.view.tag_configure("code", font=(MONO_FONT, 10), background="#17171d", lmargin1=24, lmargin2=24)
 		self.view.tag_configure("inlinecode", font=(MONO_FONT, 10), background="#282833")
 		self.view.tag_configure("bold", font=(UI_FONT, 11, "bold"))
@@ -1023,31 +1030,48 @@ class Composer:
 			self.replyActions(message)
 
 	def replyActions(self, message: dict) -> None:
-		"""The small row under a message: Copy for a reply with text, and Regenerate under the last message of the chat."""
+		"""The small row of icons under a message: Copy and Fork for a reply with text, and Regenerate under the last message of the chat."""
 		mine: bool = message["role"] == "user"
-		tags: tuple = ("user" if mine else "assistant", "replyAction")
-		links: list[tuple[str, str]] = [("Copy", f"replyCopy{id(message)}")] if message["content"].strip() and not mine else []
+		icons: bool = "replyIcon" in self.view.tag_names()
+		tags: tuple = ("user" if mine else "assistant", "replyAction", "replyIcon") if icons else ("user" if mine else "assistant", "replyAction")
+		# Fork opens a new chat that ends at this reply.
+		links: list[tuple[str, str]] = [("Copy", f"replyCopy{id(message)}"), ("Fork", f"replyFork{id(message)}")] if message["content"].strip() and not mine else []
 		if message is self.current["messages"][-1]:
-			links.append(("\u21bb Regenerate", "replyRetry"))
+			links.append(("Regenerate", "replyRetry"))
+		if self.replyTip is not None:
+			self.replyTip.destroy()
+			self.replyTip = None
 		if not links:
 			return
 
 		def copy(event: tk.Event, link: str = links[0][1]) -> str:
 			self.root.clipboard_clear()
 			self.root.clipboard_append(message["content"].strip())
+			done: str = ICONS["Copied"] if icons else "Copied"
 			self.view.configure(state="normal")
 			first, last = self.view.tag_ranges(link)[:2]
-			self.view.insert(first, "Copied", self.view.tag_names(first))
-			self.view.delete(f"{first}+6c", f"{last}+6c")
+			self.view.insert(first, done, self.view.tag_names(first))
+			self.view.delete(f"{first}+{len(done)}c", f"{last}+{len(done)}c")
 			self.view.configure(state="disabled")
 			return "break"
 
+		def hover(event: tk.Event, link: str, label: str | None) -> None:
+			"""Light the icon up and name it in a small note by the pointer; label None means the pointer left."""
+			self.view.configure(cursor="hand2" if label else "xterm")
+			self.view.tag_configure(link, foreground=TEXT if label else "")
+			if self.replyTip is not None:
+				self.replyTip.destroy()
+				self.replyTip = None
+			if label and icons:
+				self.replyTip = tk.Label(self.view, text=label, bg="#26262c", fg=TEXT, font=(UI_FONT, 8), padx=6, pady=2)
+				self.replyTip.place(x=event.x + 12, y=event.y + 18)
+
 		for number, (label, link) in enumerate(links):
-			self.view.tag_bind(link, "<Button-1>", copy if label == "Copy" else lambda event: self.regenerate() or "break")
-			self.view.tag_bind(link, "<Enter>", lambda event, link=link: (self.view.configure(cursor="hand2"), self.view.tag_configure(link, foreground=TEXT)))
-			self.view.tag_bind(link, "<Leave>", lambda event, link=link: (self.view.configure(cursor="xterm"), self.view.tag_configure(link, foreground="")))
+			self.view.tag_bind(link, "<Button-1>", copy if label == "Copy" else (lambda event: self.forkChat(message) or "break") if label == "Fork" else lambda event: self.regenerate() or "break")
+			self.view.tag_bind(link, "<Enter>", lambda event, link=link, label=label: hover(event, link, "Fork from here" if label == "Fork" else label))
+			self.view.tag_bind(link, "<Leave>", lambda event, link=link: hover(event, link, None))
 			self.view.insert("end", "     " if number else "", tags)
-			self.view.insert("end", label, (*tags, link))
+			self.view.insert("end", ICONS[label] if icons else "\u21bb Regenerate" if label == "Regenerate" else label, (*tags, link))
 		self.view.insert("end", "\n", tags)
 
 	def replyImage(self, target: str) -> bool:

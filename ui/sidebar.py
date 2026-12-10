@@ -689,12 +689,17 @@ class Sidebar:
 		self.current["title"] = "Review: " + scopes[choice].rstrip(".").lower()
 		self.sendText(f"Review {subject}, using the version control tools. Read the changed code and what it touches before judging it. Report real problems only, most serious first: bugs, broken behavior, security holes, data loss, missing error handling and changes that do not do what they claim. For each give the file and line, what goes wrong and when, and a short fix. Leave out style and praise. Do not edit, create or delete any file and do not commit: this is a review, the findings are the result. If there are no changes, or nothing is wrong, say so in one line.")
 
-	def forkChat(self) -> None:
-		"""Copy the open chat into a new one in the same project and open the copy, to try another direction while the original stays as it is."""
+	def forkChat(self, upTo: dict | None = None) -> None:
+		"""Copy the open chat into a new one in the same project and open the copy, to try another direction while the original stays as it is. With upTo, the copy ends at that message."""
 		if self.current is None or self.current not in self.conversations or self.chatBusy:
 			return
 		project: str = self.chatPath(self.current["id"]).parent.name
+		# Found before the copy is made: the copy's messages are new objects.
+		kept: int = len(self.current["messages"]) if upTo is None else next((number + 1 for number, message in enumerate(self.current["messages"]) if message is upTo), 0)
+		if not kept:
+			return
 		fork: dict = copy.deepcopy(self.current)
+		del fork["messages"][kept:]
 		# The copy starts its own statistics and queue, and Telegram keeps talking to the original.
 		for key in ("usage", "queued", "telegram"):
 			fork.pop(key, None)

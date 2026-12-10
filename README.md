@@ -98,7 +98,7 @@ For scripts, `python headless.py "request"` runs one request through the local m
 
 The permission button above the message box has three modes. Ask first asks before a tool changes anything, Autonomous does not ask, and Plan first switches every changing tool off: the model reads the project and answers with a plan. Switch back to Ask first or Autonomous to have it carried out.
 
-Under each reply sits a small Copy link, and under the last one Regenerate. After a reply the local model, when it runs, writes what you would most likely ask next; it shows in grey in the empty input box, and Tab or the Right arrow takes it. Without a local model a fixed set of hints stands in. Replies are drawn from their Markdown as they are typed out: headings, numbered and nested lists, checkboxes, quotes, rules, bold, italics, strikethrough and links that open in your browser on a click. Code blocks in a reply are coloured by language and carry a Copy link. Replies can also hold tables and pictures: a Markdown table is drawn as a table (right-click copies it), and an image file on this computer written as `![name](path)` is shown in the chat.
+Under each reply sits a small row of icons: Copy, Fork from here, and under the last one Regenerate. After a reply the local model, when it runs, writes what you would most likely ask next; it shows in grey in the empty input box, and Tab or the Right arrow takes it. Without a local model a fixed set of hints stands in. Replies are drawn from their Markdown as they are typed out: headings, numbered and nested lists, checkboxes, quotes, rules, bold, italics, strikethrough and links that open in your browser on a click. Code blocks in a reply are coloured by language and carry a Copy link. Replies can also hold tables and pictures: a Markdown table is drawn as a table (right-click copies it), and an image file on this computer written as `![name](path)` is shown in the chat.
 
 When the model edits, creates, moves or deletes a file, the chat shows the change under the reply: one line per file with its added and removed line counts. Click that line to open the changed lines in green and red, and again to close them.
 
@@ -106,7 +106,7 @@ For a code review, right-click a project with a working folder and choose Review
 
 Coming back to a long chat, right-click it and choose Recap: the local model says what was asked, what was done and what is still open. The chat is not changed.
 
-To try another direction without losing a chat, right-click it and choose Fork: a copy opens in the same project and the original stays as it is.
+To try another direction without losing a chat, right-click it and choose Fork: a copy opens in the same project and the original stays as it is. Fork under a reply does the same, but the copy ends at that reply.
 
 For fine-tuning, Daedalus can keep its runs as training data. Settings, Generation, Training data records every finished local reply as one line of `projects/trajectories/<year>-<month>.jsonl`: system prompt, request, each tool call with its result and the answer, in the chat-completions shape with the offered `tools`. Chats you already have export from the right-click menu, Export: pick JSON Lines for training data (plain request and reply turns) or Markdown for a document to read.
 
