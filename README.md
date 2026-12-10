@@ -90,6 +90,8 @@ Every model Daedalus can use is listed in `models/models.json`, keyed by its Hug
 
 Daedalus can read replies aloud: switch on Settings, System, Read aloud and pick a voice. It uses the voices installed in Windows (espeak on Linux), so nothing is downloaded; Escape, a new message or the microphone stops the reading. The model can also speak or save narration as a WAV file with `text_to_speech`.
 
+Settings, Generation, Approvals lets the local model answer routine approvals in Ask first mode. It allows ordinary work inside the project and leaves deleting, installing, sending data, commits and anything unclear to you, with its reason shown in the approval dialog.
+
 Your own hooks run a command when something happens in a chat: before or after a tool call, when you send a message, when a chat starts, before compaction and when a reply ends. Write them in `~/.daedalus/hooks/hooks.json` in the format Claude Code plugins use (Settings, Generation, Hooks opens the folder), then press Trust there. Commands run in Bash as you; one that exits with an error blocks the step. A file changed after you trusted it stops running until you trust it again.
 
 For scripts, `python headless.py "request"` runs one request through the local model without the window: progress on stderr, the answer on stdout. It uses the model an open Daedalus window is running, or loads the one from Settings for that run. `--folder` sets the working folder, `--allow-changes` lets tools change files and run commands (without it only reading tools run and the exit code is 3 when one was refused), `--json` prints each step as a JSON line. The request can also come from standard input.

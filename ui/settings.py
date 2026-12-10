@@ -370,6 +370,10 @@ class SettingsPanel:
 		ttk.Button(hookButtons, text="Open folder", style="Action.TButton", cursor="hand2", command=self.openHooks).pack(side="left")
 		ttk.Button(hookButtons, text="Trust", style="Action.TButton", cursor="hand2", command=self.trustHooks).pack(side="left", padx=6)
 		self.refreshHooks()
+		section(generation, 18, "Approvals")
+		self.autoReview: tk.BooleanVar = tk.BooleanVar(value=self.settings["auto_review"])
+		toggle(generation, 19, "Let the local model approve routine actions", self.autoReview)
+		tk.Label(generation, text="In Ask first mode, each action that would ask you is first shown to the local model with your request. Routine work inside the project, such as editing files or running tests, runs without asking; deleting, installing, sending data, commits, anything outside the project and anything unclear still comes to you, with the reviewer's reason. It needs the local model running and adds a short wait per action. A model can be fooled, so this is less safe than answering yourself.", bg=WORKSPACE, fg=MUTED, font=(UI_FONT, 9), wraplength=410, justify="left").grid(row=20, column=1, columnspan=2, sticky="w")
 
 		cloud: tk.Frame = pages["Providers"]
 		section(cloud, 0, "Chat model")
@@ -1220,6 +1224,7 @@ class SettingsPanel:
 			"remote_terminals": self.settings["remote_terminals"],
 			"save_trajectories": self.saveTrajectories.get(),
 			"hooks_sha": self.settings.get("hooks_sha", ""),
+			"auto_review": self.autoReview.get(),
 			"telegram_on": self.telegramOn.get(),
 			"telegram_token": self.telegramToken.get().strip(),
 			"telegram_chats": self.telegramChats.get().strip(),

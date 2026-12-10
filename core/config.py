@@ -70,6 +70,8 @@ DEFAULTS: dict = {
 	"last_chat": "",
 	"auto_update": True,
 	"sandbox_shell": False,
+	# In Ask first mode, let the local model approve routine actions and put only the rest to the user.
+	"auto_review": False,
 	# Fingerprint of ~/.daedalus/hooks/hooks.json as the user trusted it; the hooks run only while the file still matches.
 	"hooks_sha": "",
 	# Keep every finished local run, tool calls and results included, as training data in projects/trajectories.
