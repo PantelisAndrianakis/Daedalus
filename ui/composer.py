@@ -1039,10 +1039,10 @@ class Composer:
 		width, height = self.dotSize
 		frame = Image.new("RGBA", (width * 4, height * 4))
 		pen = ImageDraw.Draw(frame)
-		radius: float = min(width / 12, height / 6)
+		radius: float = min(width / 16, height / 8)
 		travel: float = height / 2 - radius - 1
 		arc: float = math.sin(math.pi * phase)
-		for index, color in enumerate(("#96684c", "#b47e59", "#82583f")):
+		for index in range(3):
 			x: float = (index + 0.5) * width / 3
 			y: float = height / 2
 			if self.dotTrick == "wave":
@@ -1050,10 +1050,20 @@ class Composer:
 			elif self.dotTrick == "swap":
 				x += (1 - index) * width * 2 / 3 * arc ** 2
 				y += (index - 1) * travel * math.sin(2 * math.pi * phase)
+			elif self.dotTrick == "accordion":
+				x += (1 - index) * width / 5 * math.sin(2 * math.pi * phase) ** 2
+			elif self.dotTrick == "seesaw":
+				y += (index - 1) * travel * math.sin(2 * math.pi * phase)
+			elif self.dotTrick == "bounce":
+				y -= travel * abs(math.sin(2 * math.pi * phase))
+			elif self.dotTrick == "orbit":
+				angle: float = 2 * math.pi * (phase + index / 3)
+				x += radius * arc * math.cos(angle)
+				y += travel * arc * math.sin(angle)
 			else:
 				x += (1 - index) * radius * arc
 				y += travel * arc * math.sin(4 * math.pi * phase + index * 2 * math.pi / 3)
-			pen.ellipse(((x - radius) * 4, (y - radius) * 4, (x + radius) * 4, (y + radius) * 4), fill=color)
+			pen.ellipse(((x - radius) * 4, (y - radius) * 4, (x + radius) * 4, (y + radius) * 4), fill="#754d37")
 		self.dotImage.paste(frame.reduce(4))
 
 	def tickActivity(self, started: float) -> None:
@@ -1063,7 +1073,7 @@ class Composer:
 		cycle: int = int(elapsed / 2)
 		if cycle != self.dotFrame:
 			self.dotFrame = cycle
-			self.dotTrick = random.choice([name for name in ("wave", "swap", "wiggle") if name != self.dotTrick])
+			self.dotTrick = random.choice([name for name in ("wave", "swap", "wiggle", "accordion", "seesaw", "bounce", "orbit") if name != self.dotTrick])
 		index: int = len(self.activityMessages) - 1
 		if self.current is self.busyChat and index >= 0 and self.activityMessages[index] is self.busyChat["messages"][-1] and self.view.tag_ranges(f"row{index}"):
 			self.drawThinkingDots(min(1.0, (elapsed % 2) / 1.55))
