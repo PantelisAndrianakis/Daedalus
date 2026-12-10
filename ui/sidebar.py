@@ -2,18 +2,19 @@
 import json
 import os
 import shutil
+import sqlite3
 import tkinter as tk
 from collections import Counter
 from datetime import datetime
 from pathlib import Path
 from tkinter import ttk
 
-from tools import _notify, _plugin_ui
+from tools import _board, _notify, _plugin_ui
 
 from chat.conversations import nowIso
 from chat import recall
 from core.config import CONV_DIR, UI_FONT, validComponent, writeJson
-from ui.theme import EDGE, MUTED, SHELL, TEXT, roundedPanel
+from ui.theme import EDGE, MUTED, PANEL, SHELL, TEXT, roundedPanel
 
 def chatAge(conversation: dict) -> str:
 	"""Time since the chat last changed, as 5s, 3m, 2h, 4d or 1mo."""
@@ -499,6 +500,77 @@ class Sidebar:
 		window.bind("<Return>", lambda event: window.destroy())
 		self.showDialog(window, close)
 
+	def showBoard(self, project: str) -> None:
+		"""The project's task board: one column per state, each card with buttons to move it left or right and to remove it. The kanban tool and task_list change the same cards."""
+		folder: str = self.projectFolder(project)
+		if not folder:
+			self.prompt("Task board", "Set a working folder for this project first, under Edit project. The board belongs to that folder.")
+			return
+		path: Path = Path(folder)
+		window: tk.Toplevel = self.dialog("Task board: " + project)
+		window.minsize(1100, 420)
+		body: tk.Frame = tk.Frame(window, bg=SHELL, padx=18, pady=14)
+		body.pack(fill="both", expand=True)
+		columns: tk.Frame = tk.Frame(body, bg=SHELL)
+		columns.pack(fill="both", expand=True)
+		title: tk.StringVar = tk.StringVar()
+		note: tk.Label = tk.Label(body, text="The model changes these cards with the kanban tool. Reopen the board to see its changes.", bg=SHELL, fg=MUTED, font=(UI_FONT, 9))
+
+		def act(work: object) -> None:
+			try:
+				work()
+			except (ValueError, sqlite3.Error) as error:
+				note.configure(text=str(error), fg="#e0a070")
+			draw()
+
+		def draw() -> None:
+			for child in columns.winfo_children():
+				child.destroy()
+			try:
+				found: list[dict] = _board.cards(path)
+			except sqlite3.Error as error:
+				note.configure(text=f"Cannot read the board: {error}", fg="#e0a070")
+				return
+			for index, column in enumerate(_board.COLUMNS):
+				held: list[dict] = [card for card in found if card["column"] == column]
+				frame: tk.Frame = tk.Frame(columns, bg=PANEL, padx=10, pady=8)
+				frame.grid(row=0, column=index, sticky="nsew", padx=4)
+				columns.columnconfigure(index, weight=1, uniform="board")
+				columns.rowconfigure(0, weight=1)
+				tk.Label(frame, text=f"{column.capitalize()}  {len(held)}", bg=PANEL, fg="#aebbd3", font=(UI_FONT, 10, "bold")).pack(anchor="w", pady=(0, 6))
+				# ponytail: the newest 12 cards of a column, no scrolling. Add a scrolled column when boards outgrow it.
+				for card in held[-12:]:
+					number: int = card["id"]
+					box: tk.Frame = tk.Frame(frame, bg=SHELL, padx=8, pady=6)
+					box.pack(fill="x", pady=3)
+					tk.Label(box, text=f"{number}. {card['title']}", bg=SHELL, fg=TEXT, wraplength=180, justify="left").pack(anchor="w")
+					comments: list[str] = card["notes"].strip().splitlines()
+					detail: str = " ".join(part for part in (card["owner"], comments[-1][2:] if comments else "") if part)
+					if detail:
+						tk.Label(box, text=detail, bg=SHELL, fg=MUTED, font=(UI_FONT, 9), wraplength=180, justify="left").pack(anchor="w")
+					buttons: tk.Frame = tk.Frame(box, bg=SHELL)
+					buttons.pack(anchor="e")
+					for label, target in (("\u25c0", index - 1), ("\u25b6", index + 1)):
+						if 0 <= target < len(_board.COLUMNS):
+							ttk.Button(buttons, text=label, width=2, style="Action.TButton", cursor="hand2", command=lambda number=number, target=target: act(lambda: _board.change(path, number, column=_board.COLUMNS[target]))).pack(side="left", padx=1)
+					ttk.Button(buttons, text="\u2715", width=2, style="Action.TButton", cursor="hand2", command=lambda number=number: act(lambda: _board.change(path, number, remove=True))).pack(side="left", padx=1)
+				if len(held) > 12:
+					tk.Label(frame, text=f"and {len(held) - 12} older", bg=PANEL, fg=MUTED, font=(UI_FONT, 9)).pack(anchor="w")
+
+		def addCard(event: tk.Event | None = None) -> None:
+			act(lambda: _board.add(path, title.get()))
+			title.set("")
+
+		adding: tk.Frame = tk.Frame(body, bg=SHELL)
+		adding.pack(fill="x", pady=(12, 4))
+		entry: ttk.Entry = ttk.Entry(adding, textvariable=title, style="Settings.TEntry")
+		entry.pack(side="left", fill="x", expand=True, padx=(4, 8))
+		entry.bind("<Return>", addCard)
+		ttk.Button(adding, text="Add card", style="Apply.TButton", cursor="hand2", command=addCard).pack(side="left", padx=(0, 4))
+		note.pack(anchor="w", padx=4)
+		draw()
+		self.showDialog(window, entry)
+
 	def onChatMenu(self, event: tk.Event) -> None:
 		row: str = self.chatList.identify_row(event.y)
 		if not row:
@@ -511,6 +583,7 @@ class Sidebar:
 			labels = ["New conversation", "Statistics"]
 			if row[6:]:
 				labels.append("Edit project")
+				labels.append("Task board")
 		else:
 			labels = ["Rename", "Move to...", "Statistics", "Delete"]
 		choice: int | None = self.popup(event.x_root, event.y_root, labels)
@@ -523,6 +596,8 @@ class Sidebar:
 		if group:
 			if action == "New conversation":
 				self.newChat(row[6:])
+			elif action == "Task board":
+				self.showBoard(row[6:])
 			else:
 				self.editProject(row[6:])
 			return
