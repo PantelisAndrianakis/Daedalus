@@ -438,10 +438,36 @@ def storeWiki(project: str, markdown: str) -> int:
 		PENDING.set()
 	return len(pages)
 
-def overview() -> list[tuple]:
-	"""Everything but the chat messages, for the viewer in Settings: (project, kind, role, text, trust), wiki pages before facts."""
+def deleteFact(rowId: int) -> None:
+	global _matrix
 	with LOCK:
-		return connect().execute("SELECT project, kind, role, text, trust FROM memories WHERE kind != 'message' ORDER BY project, kind DESC, kind = 'fact' AND role = 'learned', id").fetchall()
+		db: sqlite3.Connection = connect()
+		db.execute("DELETE FROM memories WHERE id = ? AND kind = 'fact'", (rowId,))
+		db.commit()
+		_matrix = None
+
+def editFact(rowId: int, text: str) -> None:
+	"""Reword a fact from Settings. The user wrote it, so a learned fact becomes fully trusted."""
+	global _matrix
+	text = checkFact(text)
+	with LOCK:
+		db: sqlite3.Connection = connect()
+		row: tuple | None = db.execute("SELECT project, chat, role, created FROM memories WHERE id = ? AND kind = 'fact'", (rowId,)).fetchone()
+		if row is None:
+			raise ValueError("That fact no longer exists.")
+		if db.execute("SELECT 1 FROM memories WHERE kind = 'fact' AND project = ? AND id != ? AND lower(text) = lower(?)", (row[0], rowId, text)).fetchone():
+			raise ValueError("This project already holds that fact.")
+		# Removed and added again: the word index follows inserts and deletes, and the new wording needs a new vector.
+		db.execute("DELETE FROM memories WHERE id = ?", (rowId,))
+		db.execute("INSERT INTO memories(kind, project, chat, position, role, text, created, used, trust) VALUES ('fact', ?, ?, 0, ?, ?, ?, ?, 1)", (row[0], row[1], row[2], text, row[3], time.time()))
+		db.commit()
+		_matrix = None
+	PENDING.set()
+
+def overview() -> list[tuple]:
+	"""Everything but the chat messages, for the viewer in Settings: (project, kind, role, text, trust, id), wiki pages before facts."""
+	with LOCK:
+		return connect().execute("SELECT project, kind, role, text, trust, id FROM memories WHERE kind != 'message' ORDER BY project, kind DESC, kind = 'fact' AND role = 'learned', id").fetchall()
 
 def counts() -> dict[str, int]:
 	with LOCK:

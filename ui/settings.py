@@ -360,7 +360,22 @@ class SettingsPanel:
 		self.memoryView.tag_configure("project", font=(UI_FONT, 12, "bold"), spacing1=12, spacing3=4)
 		self.memoryView.tag_configure("title", font=(UI_FONT, 10, "bold"), spacing1=8)
 		self.memoryView.tag_configure("muted", foreground=MUTED)
+		# The edit and delete words after each fact.
+		self.memoryView.tag_configure("link", foreground="#aecaff")
+		self.memoryView.tag_bind("link", "<Enter>", lambda event: self.memoryView.configure(cursor="hand2"))
+		self.memoryView.tag_bind("link", "<Leave>", lambda event: self.memoryView.configure(cursor="arrow"))
 		ttk.Button(memory, text="Refresh", style="Action.TButton", cursor="hand2", command=self.refreshMemory).grid(row=5, column=2, sticky="e", pady=8)
+		section(memory, 6, "Change a fact")
+		# Row id of the fact loaded into the field by its edit link, 0 while none is.
+		self.memoryEditing: int = 0
+		self.memoryFact: tk.StringVar = tk.StringVar()
+		field(memory, 7, "Fact", self.memoryFact)
+		memoryActions: tk.Frame = tk.Frame(memory, bg=WORKSPACE)
+		memoryActions.grid(row=8, column=1, columnspan=2, sticky="e", pady=8)
+		ttk.Button(memoryActions, text="Cancel", style="Action.TButton", cursor="hand2", command=lambda: self.editFact(0, "")).pack(side="left", padx=(0, 8))
+		ttk.Button(memoryActions, text="Save fact", style="Apply.TButton", cursor="hand2", command=self.saveFact).pack(side="left")
+		self.memoryNote: tk.Label = tk.Label(memory, text="Click edit beside a fact to change its wording.", bg=WORKSPACE, fg=MUTED, font=(UI_FONT, 9), wraplength=410, justify="left")
+		self.memoryNote.grid(row=9, column=0, columnspan=3, sticky="w")
 
 		system: tk.Frame = pages["System"]
 		section(system, 0, "Startup and updates")
@@ -425,7 +440,7 @@ class SettingsPanel:
 		if not rows:
 			view.insert("end", "\nNo facts or wiki pages yet. Facts are noted after replies while the local model runs; a project's wiki is written once it has four facts.", "muted")
 		project: str | None = None
-		for name, kind, role, text, trust in rows:
+		for name, kind, role, text, trust, rowId in rows:
 			if name != project:
 				project = name
 				view.insert("end", (name or "General") + "\n", "project")
@@ -435,8 +450,40 @@ class SettingsPanel:
 				view.insert("end", body.strip() + "\n")
 			else:
 				view.insert("end", "\u2022 " + text)
-				view.insert("end", "  saved\n" if role == "saved" else f"  learned, trust {trust:.0%}\n", "muted")
+				view.insert("end", "  saved" if role == "saved" else f"  learned, trust {trust:.0%}", "muted")
+				# One tag per link, so the click knows its fact.
+				for word, action in (("edit", lambda event, rowId=rowId, text=text: self.editFact(rowId, text)), ("delete", lambda event, rowId=rowId, text=text: self.deleteFact(rowId, text))):
+					view.insert("end", "  ")
+					view.insert("end", word, ("link", f"{word}{rowId}"))
+					view.tag_bind(f"{word}{rowId}", "<Button-1>", action)
+				view.insert("end", "\n")
 		view.configure(state="disabled")
+
+	def editFact(self, rowId: int, text: str) -> None:
+		"""Load a fact into the field, or clear the field with rowId 0."""
+		self.memoryEditing = rowId
+		self.memoryFact.set(text)
+		self.memoryNote.configure(text="Change the wording, then Save fact." if rowId else "Click edit beside a fact to change its wording.", fg=MUTED)
+
+	def saveFact(self) -> None:
+		if not self.memoryEditing:
+			self.memoryNote.configure(text="Click edit beside a fact first.", fg="#e0a070")
+			return
+		try:
+			recall.editFact(self.memoryEditing, self.memoryFact.get())
+		except (ValueError, sqlite3.Error) as error:
+			self.memoryNote.configure(text=str(error), fg="#e0a070")
+			return
+		self.editFact(0, "")
+		self.refreshMemory()
+
+	def deleteFact(self, rowId: int, text: str) -> None:
+		if not self.prompt("Delete fact", f"Delete \"{text}\"? This cannot be undone.", "Delete"):
+			return
+		recall.quietly(recall.deleteFact, rowId)
+		if self.memoryEditing == rowId:
+			self.editFact(0, "")
+		self.refreshMemory()
 
 	def refreshMcp(self) -> None:
 		"""Redraw the server list from mcp.json."""
