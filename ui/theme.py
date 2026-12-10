@@ -1,6 +1,7 @@
 """Dark palette, widget styles and transcript formatting."""
 import re
 import tkinter as tk
+from collections.abc import Callable
 from tkinter import ttk
 
 from PIL import Image, ImageDraw, ImageTk
@@ -17,15 +18,57 @@ MONO_FONT: str = "Consolas" if IS_WINDOWS else "DejaVu Sans Mono"
 
 INLINE_RE: re.Pattern = re.compile(r"(\*\*[^*\n]+\*\*|`[^`\n]+`)")
 
-def insertMarkdown(view: tk.Text, text: str, baseTag: str) -> None:
-	"""Light markdown: ``` code blocks, # headings, - bullets, **bold**, `code`."""
+TABLE_RULE: re.Pattern = re.compile(r"\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*")
+IMAGE_LINE: re.Pattern = re.compile(r"\s*!\[[^\]]*\]\(<?([^)>]+)>?\)\s*")
+
+def insertTable(view: tk.Text, rows: list[list[str]], source: str) -> None:
+	"""A Markdown table as a grid in the text: bold header, a thin line between rows, cells that wrap. Right-click copies it as the Markdown it came from."""
+	frame: tk.Frame = tk.Frame(view, bg=EDGE)
+	menu: tk.Menu = tk.Menu(frame, tearoff=0, bg=PANEL, fg=TEXT, activebackground=EDGE, activeforeground=TEXT, bd=0)
+
+	def copy() -> None:
+		view.clipboard_clear()
+		view.clipboard_append(source)
+
+	menu.add_command(label="Copy table", command=copy)
+	width: int = max(len(row) for row in rows)
+	for number, row in enumerate(rows):
+		for column in range(width):
+			# The markers of bold and code are dropped: a cell is one plain label.
+			cell: tk.Label = tk.Label(frame, text=re.sub(r"\*\*|`", "", row[column] if column < len(row) else ""), bg=WORKSPACE, fg=TEXT if number == 0 else "#c6c6cf", font=(UI_FONT, 10, "bold" if number == 0 else "normal"), wraplength=320, justify="left", anchor="nw", padx=10, pady=6)
+			cell.grid(row=number, column=column, sticky="nsew", pady=(0, 1))
+			cell.bind("<Button-3>", lambda event: menu.tk_popup(event.x_root, event.y_root))
+			cell.bind("<MouseWheel>", lambda event: view.event_generate("<MouseWheel>", delta=event.delta) or "break")
+			if not IS_WINDOWS:
+				cell.bind("<Button-4>", lambda event: view.yview_scroll(-3, "units") or "break")
+				cell.bind("<Button-5>", lambda event: view.yview_scroll(3, "units") or "break")
+	view.window_create("end", window=frame, padx=10, pady=6)
+	view.insert("end", "\n")
+
+def insertMarkdown(view: tk.Text, text: str, baseTag: str, image: Callable[[str], bool] | None = None) -> None:
+	"""Light markdown: ``` code blocks, # headings, - bullets, **bold**, `code`, | tables | and, where the caller can show them, ![images](path) on a line of their own."""
 	inCode: bool = False
-	for line in text.split("\n"):
+	lines: list[str] = text.split("\n")
+	index: int = 0
+	while index < len(lines):
+		line: str = lines[index]
+		index += 1
 		if line.strip().startswith("```"):
 			inCode = not inCode
 			continue
 		if inCode:
 			view.insert("end", line + "\n", (baseTag, "code"))
+			continue
+		if line.lstrip().startswith("|") and index < len(lines) and "-" in lines[index] and TABLE_RULE.fullmatch(lines[index]):
+			# The header, then every row after the rule line.
+			last: int = index + 1
+			while last < len(lines) and lines[last].lstrip().startswith("|"):
+				last += 1
+			insertTable(view, [[cell.strip() for cell in row.strip().strip("|").split("|")] for row in [line] + lines[index + 1:last]], "\n".join([line] + lines[index:last]))
+			index = last
+			continue
+		shown: re.Match | None = IMAGE_LINE.fullmatch(line) if image else None
+		if shown and image(shown[1].strip()):
 			continue
 		if line.startswith("#"):
 			view.insert("end", line.lstrip("#").strip() + "\n", (baseTag, "heading"))

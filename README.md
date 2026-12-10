@@ -98,6 +98,8 @@ For scripts, `python headless.py "request"` runs one request through the local m
 
 The permission button above the message box has three modes. Ask first asks before a tool changes anything, Autonomous does not ask, and Plan first switches every changing tool off: the model reads the project and answers with a plan. Switch back to Ask first or Autonomous to have it carried out.
 
+Replies can hold tables and pictures: a Markdown table is drawn as a table (right-click copies it), and an image file on this computer written as `![name](path)` is shown in the chat.
+
 When the model edits, creates, moves or deletes a file, the chat shows the change under the reply: the file with its added and removed line counts, then the changed lines in green and red.
 
 For a code review, right-click a project with a working folder and choose Review changes: uncommitted changes, the last commit or everything that differs from a branch. A new chat reports the problems it finds, with file and line, and changes nothing.

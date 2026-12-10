@@ -527,6 +527,7 @@ class ChatGeneration:
 				self.events.put(("chat_done", (conversation["id"], {}, 0, f"Cannot save goal: {error}")))
 				return
 		systemPrompt: str = self.systemPrompt.get()
+		systemPrompt += "\nThe chat shows Markdown tables as tables, and shows an image file from this computer when you write ![name](absolute path) on a line of its own. Use a table when you compare several things by the same properties or report several results, and show an image you made or were asked about when seeing it helps. Keep plain answers as plain text."
 		if planning:
 			systemPrompt += "\nPlan mode is on. Do not change anything: no file edits, no commands, no commits. Investigate with the reading tools until you understand the task and the code it touches, and ask the user when a choice is theirs. Then answer with the plan: numbered steps, each naming the files it changes and what changes, followed by how the result will be checked. The user reads the plan and decides whether to carry it out."
 		if fullAccess():

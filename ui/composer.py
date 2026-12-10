@@ -1,4 +1,5 @@
 """Chat layout, transcript, draft controls and permissions."""
+import base64
 import ctypes
 import http.client
 import math
@@ -1002,7 +1003,7 @@ class Composer:
 			self.activityHeader(len(self.activityMessages) - 1, False)
 		for changed in message.get("diffs", []):
 			self.renderDiff(changed)
-		insertMarkdown(self.view, message["content"].strip(), "assistant")
+		insertMarkdown(self.view, message["content"].strip(), "assistant", self.replyImage)
 		previousCapture: str = ""
 		for index, url in enumerate(message.get("captures", [])):
 			if url != previousCapture:
@@ -1010,6 +1011,33 @@ class Composer:
 				previousCapture = url
 		if message.get("stats") and (not grouped or message["stats"].lower().startswith(("error", "stopped"))):
 			self.view.insert("end", message["stats"] + "\n", ("stats",))
+
+	def replyImage(self, target: str) -> bool:
+		"""Show an image file a reply points at with ![name](path); False leaves the line as text. Only files on this computer: an address would be fetched from wherever the model chose."""
+		if target.lower().startswith("file:///"):
+			target = unquote(urlsplit(target).path)
+		if re.match(r"^/[a-zA-Z]:/", target):
+			target = target[1:]
+		if "://" in target or target.startswith(("\\\\", "//")):
+			return False
+		try:
+			path: Path = Path(target)
+			if not path.is_absolute():
+				folder: str = self.projectFolder(self.folderProject)
+				if not folder:
+					return False
+				path = Path(folder) / path
+			# ponytail: 20 MB, read again on every redraw of the chat. Cache the picture if large images make scrolling back slow.
+			if path.suffix.lower() not in (".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp") or not path.is_file() or path.stat().st_size > 20000000:
+				return False
+			url: str = "data:image/png;base64," + base64.b64encode(path.read_bytes()).decode("ascii")
+		except (OSError, ValueError):
+			return False
+		# A file that is not really an image stays a line of text.
+		if not attachmentPreview(url, bounds=(420, 360)):
+			return False
+		self.renderCapture(url, file=str(path))
+		return True
 
 	def renderDiff(self, changed: str) -> None:
 		"""One edit in the transcript: a line per file with its added and removed line counts, then the changed lines in green and red."""
