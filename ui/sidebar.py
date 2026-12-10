@@ -598,6 +598,7 @@ class Sidebar:
 			if row[6:]:
 				labels.append("Edit project")
 				labels.append("Task board")
+				labels.append("Review changes")
 		else:
 			labels = ["Rename", "Fork", "Move to...", "Statistics", "Export", "Delete"]
 		choice: int | None = self.popup(event.x_root, event.y_root, labels)
@@ -615,6 +616,8 @@ class Sidebar:
 				self.newChat(row[6:])
 			elif action == "Task board":
 				self.showBoard(row[6:])
+			elif action == "Review changes":
+				self.reviewChanges(row[6:], event.x_root, event.y_root)
 			else:
 				self.editProject(row[6:])
 			return
@@ -632,6 +635,30 @@ class Sidebar:
 				self.moveChat(row[5:], destinations[index])
 		elif action == "Delete":
 			self.deleteChat()
+
+	def reviewChanges(self, project: str, x: int, y: int) -> None:
+		"""Start a chat in the project that reviews its version-controlled changes and reports findings without editing anything."""
+		if not self.projectFolder(project):
+			self.prompt("Review changes", "Set a working folder for this project first, under Edit project. The review reads that folder's Git or SVN changes.")
+			return
+		if self.pendingSend or self.pendingImages or self.pendingDocuments or self.input.get("1.0", "end-1c").strip():
+			self.showChatStatus("Send or clear the message in the box before starting a review.", transient=True)
+			return
+		scopes: list[str] = ["Uncommitted changes", "Last commit", "Against a branch..."]
+		choice: int | None = self.popup(x, y, scopes)
+		if choice is None:
+			return
+		subject: str = "the uncommitted changes in the working folder, new files included"
+		if choice == 1:
+			subject = "the last commit"
+		elif choice == 2:
+			branch: str | None = self.prompt("Review changes", "Branch or revision to compare with", "Review", "main")
+			if not branch or not branch.strip():
+				return
+			subject = f"everything that differs from {branch.strip()}"
+		self.newChat(project)
+		self.current["title"] = "Review: " + scopes[choice].rstrip(".").lower()
+		self.sendText(f"Review {subject}, using the version control tools. Read the changed code and what it touches before judging it. Report real problems only, most serious first: bugs, broken behavior, security holes, data loss, missing error handling and changes that do not do what they claim. For each give the file and line, what goes wrong and when, and a short fix. Leave out style and praise. Do not edit, create or delete any file and do not commit: this is a review, the findings are the result. If there are no changes, or nothing is wrong, say so in one line.")
 
 	def forkChat(self) -> None:
 		"""Copy the open chat into a new one in the same project and open the copy, to try another direction while the original stays as it is."""

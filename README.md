@@ -90,6 +90,8 @@ Every model Daedalus can use is listed in `models/models.json`, keyed by its Hug
 
 Daedalus can read replies aloud: switch on Settings, System, Read aloud and pick a voice. It uses the voices installed in Windows (espeak on Linux), so nothing is downloaded; Escape, a new message or the microphone stops the reading. The model can also speak or save narration as a WAV file with `text_to_speech`.
 
+For a code review, right-click a project with a working folder and choose Review changes: uncommitted changes, the last commit or everything that differs from a branch. A new chat reports the problems it finds, with file and line, and changes nothing.
+
 To try another direction without losing a chat, right-click it and choose Fork: a copy opens in the same project and the original stays as it is.
 
 For fine-tuning, Daedalus can keep its runs as training data. Settings, Generation, Training data records every finished local reply as one line of `projects/trajectories/<year>-<month>.jsonl`: system prompt, request, each tool call with its result and the answer, in the chat-completions shape with the offered `tools`. Chats you already have export from the right-click menu, Export, as plain request and reply turns.
