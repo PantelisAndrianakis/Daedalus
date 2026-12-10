@@ -90,6 +90,8 @@ Every model Daedalus can use is listed in `models/models.json`, keyed by its Hug
 
 Daedalus can read replies aloud: switch on Settings, System, Read aloud and pick a voice. It uses the voices installed in Windows (espeak on Linux), so nothing is downloaded; Escape, a new message or the microphone stops the reading. The model can also speak or save narration as a WAV file with `text_to_speech`.
 
+For scripts, `python headless.py "request"` runs one request through the local model without the window: progress on stderr, the answer on stdout. It uses the model an open Daedalus window is running, or loads the one from Settings for that run. `--folder` sets the working folder, `--allow-changes` lets tools change files and run commands (without it only reading tools run and the exit code is 3 when one was refused), `--json` prints each step as a JSON line. The request can also come from standard input.
+
 The permission button above the message box has three modes. Ask first asks before a tool changes anything, Autonomous does not ask, and Plan first switches every changing tool off: the model reads the project and answers with a plan. Switch back to Ask first or Autonomous to have it carried out.
 
 When the model edits, creates, moves or deletes a file, the chat shows the change under the reply: the file with its added and removed line counts, then the changed lines in green and red.
