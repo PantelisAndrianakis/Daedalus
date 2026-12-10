@@ -443,6 +443,8 @@ def _execute(call: dict, approve: Callable[[str, str], bool], stop: threading.Ev
 		detail += f"\n\nMake a {args.get('seconds', 3)} second video" + (f", {args['width']}x{args['height']}" if "width" in args and "height" in args else "") + (f", starting from {args['image']}" if args.get("image") else "") + (f", to the sound of {args['sound']}" if args.get("sound") else "") + (f", redrawing {args.get('strength', 30)}% of {args['video']}" if args.get("video") else "") + (f" inside the box {args['region']}" if args.get("region") else "") + ", on this computer. This takes several minutes and the local chat model is unloaded meanwhile:\n" + args["prompt"]
 	elif name == "create_tool":
 		detail = f"Create the tool {args['name']}" + (" (replacing your earlier version)" if args.get("replace") else "") + f"\n\nSaved as tools/custom/{args['name']}.py, it runs inside Daedalus with your account permissions in this and every later chat until you delete that file.\n\n" + args["code"]
+	elif name == "run_remote":
+		detail = f"Run on the remote terminal {args['target']}" + (f" ({services['remotes'][args['target']]})" if services and args["target"] in (services.get("remotes") or {}) else "") + f", with the rights of that sign-in:\n\n{args['command']}"
 	elif name == "skill_manage":
 		detail = f"Delete the skill {args['name']}" if args["action"] == "delete" else f"Save the skill {args['name']}" + (" (replacing the earlier one)" if args.get("replace") else "") + f"\n\nIts name and description are sent with every later request, and its instructions when a request matches.\n\n{args.get('description', '')}\n\n{args.get('instructions', '')}"
 	elif name == "execute_code":
@@ -592,7 +594,7 @@ def _execute(call: dict, approve: Callable[[str, str], bool], stop: threading.Ev
 	if group == "coding":
 		args["_approve"] = approve
 		args["_changed"] = []
-	if name in ("context_usage", "search_memory", "remember", "schedule_task") or group == "agents":
+	if name in ("context_usage", "search_memory", "remember", "schedule_task", "run_remote") or group == "agents":
 		if not services:
 			raise ValueError("An active chat is required.")
 		args["_services"] = services

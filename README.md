@@ -90,6 +90,8 @@ Every model Daedalus can use is listed in `models/models.json`, keyed by its Hug
 
 Daedalus can read replies aloud: switch on Settings, System, Read aloud and pick a voice. It uses the voices installed in Windows (espeak on Linux), so nothing is downloaded; Escape, a new message or the microphone stops the reading. The model can also speak or save narration as a WAV file with `text_to_speech`.
 
+Remote terminals let the model run shell commands somewhere else with `run_remote`: another machine over SSH, a running Docker container or a WSL distribution. Add them in Settings, Server, Remote terminals as `ssh user@host:port`, `docker container` or `wsl Ubuntu`; each has a test link. Commands ask for approval like local ones. SSH signs in with a key only, never a password prompt.
+
 Skills are procedures written once and followed in later chats, for jobs that come up again. Write them in Settings, Skills, or say "save how we did this as a skill" after a job that worked and review what the model wrote. Their names and descriptions go with every request and the model loads the one that fits. Each is a `SKILL.md` in `~/.daedalus/skills/<name>/`, the format plugin skills use, so a skill folder copied there works too.
 
 Scheduled tasks send a request by themselves: once at a time, after a wait, or on a repeat such as `every 2 hours`, `daily 09:00` or `monday 09:00`. Add them in Settings, Schedule, or ask in a chat ("every morning at 9, summarise what changed in this repository") and the model schedules it with your approval. Each run opens a new chat in the task's project and follows that chat's usual approval rules. Tasks run while Daedalus is open; one missed while it was closed runs once at the next start. They are kept in `projects/schedules.json`.

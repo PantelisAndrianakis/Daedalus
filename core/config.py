@@ -70,6 +70,8 @@ DEFAULTS: dict = {
 	"last_chat": "",
 	"auto_update": True,
 	"sandbox_shell": False,
+	# Remote terminals for run_remote, name to target: "ssh user@host:port", "docker container" or "wsl distribution".
+	"remote_terminals": {},
 	# Long-term memory: chats, facts and wiki pages are indexed and the relevant ones are sent with each request.
 	"memory": True,
 	# The model that turns text into vectors for memory search. It runs on the CPU in about 700 MB of RAM.

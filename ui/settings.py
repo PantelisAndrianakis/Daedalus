@@ -14,7 +14,7 @@ from tkinter import ttk
 
 from urllib.parse import urlsplit
 
-from tools import _skills, _logs, _mcp, coding_tools
+from tools import _remote, _skills, _logs, _mcp, coding_tools
 from core import mediagen, voice
 from core import server as localServer
 
@@ -327,6 +327,22 @@ class SettingsPanel:
 		tools.grid(row=10, column=0, columnspan=3, sticky="w", pady=12)
 		for label, action in (("Benchmark", self.benchmark), ("Optimize", self.optimize), ("Open llama.cpp web UI", lambda: webbrowser.open(localServer.BASE_URL))):
 			ttk.Button(tools, text=label, command=action, style="Action.TButton", cursor="hand2").pack(side="left", padx=(0, 8))
+		section(server, 11, "Remote terminals")
+		tk.Label(server, text="Systems the model may run shell commands on with run_remote, each asked for approval like a local command: another machine over SSH, a running Docker container" + (" or a WSL distribution" if IS_WINDOWS else "") + ". SSH must sign in with a key, without a password prompt, to a host you have connected to once by hand.", bg=WORKSPACE, fg=MUTED, font=(UI_FONT, 9), wraplength=410, justify="left").grid(row=12, column=0, columnspan=3, sticky="w")
+		self.remoteView: tk.Text = tk.Text(server, height=5, wrap="word", bg=PANEL, fg=TEXT, font=(UI_FONT, 10), relief="flat", bd=0, padx=12, pady=10, highlightthickness=0, cursor="arrow", state="disabled")
+		self.remoteView.grid(row=13, column=0, columnspan=3, sticky="ew", pady=(8, 0))
+		self.remoteView.tag_configure("muted", foreground=MUTED)
+		self.remoteView.tag_configure("link", foreground="#aecaff")
+		self.remoteView.tag_bind("link", "<Enter>", lambda event: self.remoteView.configure(cursor="hand2"))
+		self.remoteView.tag_bind("link", "<Leave>", lambda event: self.remoteView.configure(cursor="arrow"))
+		self.remoteName: tk.StringVar = tk.StringVar()
+		self.remoteTarget: tk.StringVar = tk.StringVar()
+		field(server, 14, "Name", self.remoteName)
+		field(server, 15, "Target", self.remoteTarget)
+		ttk.Button(server, text="Add terminal", style="Apply.TButton", cursor="hand2", command=self.addRemote).grid(row=16, column=2, sticky="e", pady=8)
+		self.remoteNote: tk.Label = tk.Label(server, text="Target is one of: " + _remote.FORMATS + ".", bg=WORKSPACE, fg=MUTED, font=(UI_FONT, 9), wraplength=410, justify="left")
+		self.remoteNote.grid(row=17, column=0, columnspan=3, sticky="w")
+		self.refreshRemotes()
 
 		generation: tk.Frame = pages["Generation"]
 		section(generation, 0, "Conversation")
@@ -620,6 +636,60 @@ class SettingsPanel:
 			box["values"] = mediagen.choices(kind)
 		self.refreshMediaNotes()
 		return True
+
+	def refreshRemotes(self) -> None:
+		"""List the remote terminals, each with its test and delete links."""
+		view: tk.Text = self.remoteView
+		view.configure(state="normal")
+		view.delete("1.0", "end")
+		if not self.settings["remote_terminals"]:
+			view.insert("end", "No remote terminals.", "muted")
+		for name, target in self.settings["remote_terminals"].items():
+			view.insert("end", name + "  ")
+			view.insert("end", target, "muted")
+			# One tag per link, so the click knows its terminal.
+			for word, action in (("test", self.testRemote), ("delete", self.removeRemote)):
+				view.insert("end", "  ")
+				view.insert("end", word, ("link", f"{word}:{name}"))
+				view.tag_bind(f"{word}:{name}", "<Button-1>", lambda event, name=name, action=action: action(name))
+			view.insert("end", "\n")
+		view.configure(state="disabled")
+
+	def addRemote(self) -> None:
+		name: str = self.remoteName.get().strip()
+		target: str = " ".join(self.remoteTarget.get().split())
+		try:
+			if not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,31}", name):
+				raise ValueError("A name is lowercase letters, digits and hyphens, up to 32 characters.")
+			_remote.prefix(target)
+		except ValueError as error:
+			self.remoteNote.configure(text=str(error), fg="#e0a070")
+			return
+		self.settings["remote_terminals"] = {**self.settings["remote_terminals"], name: target}
+		saveSettings(self.settings)
+		self.remoteName.set("")
+		self.remoteTarget.set("")
+		self.remoteNote.configure(text=f"Added {name}. Click test to check that it answers.", fg=MUTED)
+		self.refreshRemotes()
+
+	def removeRemote(self, name: str) -> None:
+		self.settings["remote_terminals"] = {saved: target for saved, target in self.settings["remote_terminals"].items() if saved != name}
+		saveSettings(self.settings)
+		self.refreshRemotes()
+
+	def testRemote(self, name: str) -> None:
+		"""Ask the terminal who and where it is, away from the window thread."""
+		target: str = self.settings["remote_terminals"][name]
+		self.remoteNote.configure(text=f"Testing {name}...", fg=MUTED)
+
+		def work() -> None:
+			try:
+				answer: str = _remote.run(target, "echo \"$(whoami) on $(uname -n)\"", threading.Event(), 30)
+			except ValueError as error:
+				answer = str(error)
+			self.events.put(("remote_test", f"{name}: " + ("works, " + answer[7:].strip()[:120] if answer.startswith("Exit 0\n") else "failed. " + " ".join(answer.split())[:300])))
+
+		threading.Thread(target=work, daemon=True).start()
 
 	def refreshSkills(self) -> None:
 		"""List the saved skills, each with its edit and delete links."""
@@ -1084,6 +1154,7 @@ class SettingsPanel:
 		self.settings = {
 			"window_state": state,
 			"remember_chat": remember,
+			"remote_terminals": self.settings["remote_terminals"],
 			"autonomous": self.autonomous,
 			"desktop_full": self.settings["desktop_full"] is True,
 			"goal_enabled": self.settings["goal_enabled"] is True,

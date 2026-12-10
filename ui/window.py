@@ -287,6 +287,8 @@ class Launcher(Theme, Dialogs, Sidebar, Composer, SettingsPanel, ConversationSto
 						self.renderConversation()
 			elif kind == "llama_tag":
 				self.llamaTag.set(str(value))
+			elif kind == "remote_test":
+				self.remoteNote.configure(text=value, fg=MUTED)
 			elif kind == "voices":
 				self.voiceBox["values"] = [DEFAULT_VOICE, *value]
 			elif kind == "model_lookup":
