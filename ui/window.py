@@ -379,6 +379,11 @@ class Launcher(Theme, Dialogs, Sidebar, Composer, SettingsPanel, ConversationSto
 				self.llamaTag.set(str(value))
 			elif kind == "gateway":
 				self.onGateway(value[0], value[1])
+			elif kind == "suggestion":
+				# Kept on the reply, so it is still there when the chat is opened again.
+				value[0]["suggestion"] = value[1]
+				if self.current["messages"] and self.current["messages"][-1] is value[0]:
+					self.suggestReply()
 			elif kind == "recap":
 				self.showChatStatus("")
 				self.prompt("Recap: " + value[0], value[1])

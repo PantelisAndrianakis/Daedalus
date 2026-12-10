@@ -728,6 +728,9 @@ class Composer:
 					self.suggestion = "/plugins"
 				elif self.planning:
 					self.suggestion = "Carry out the plan."
+				elif "suggestion" in reply:
+					# Written by the local model after the reply, and empty when it saw nothing worth asking. The rules below stand in until it arrives, and when no local model runs.
+					self.suggestion = reply["suggestion"]
 				elif any(action.startswith(("edit_file", "create_file", "apply_patch", "apply_diff", "replace_in_files")) for action in reply.get("actions", [])):
 					self.suggestion = "Review the changes and run the relevant tests."
 				elif "test" in content and "failed" in content:
