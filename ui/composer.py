@@ -518,7 +518,7 @@ class Composer:
 		def acceptSuggestion(event: tk.Event) -> str | None:
 			if event.state & SHORTCUT_MODIFIERS:
 				return None
-			if event.widget not in (self.input, hint):
+			if event.widget is not self.input:
 				if event.widget not in (self.chatList, self.view, self.root) or not self.inputHint.winfo_viewable():
 					return None
 				if event.widget is self.chatList and not self.chatList.focus().startswith("chat:"):
@@ -541,7 +541,7 @@ class Composer:
 		for widget in (self.input, self.view):
 			widget.bind("<Double-Button-1>", preventEmptySelection)
 			widget.bind("<Triple-Button-1>", preventEmptySelection)
-		hint.bind("<Button-1>", acceptSuggestion)
+		hint.bind("<Button-1>", lambda event: self.input.focus_set())
 		self.input.bind("<Tab>", acceptSuggestion)
 		self.input.bind("<Right>", acceptSuggestion)
 		self.root.bind("<Right>", acceptSuggestion, add="+")
@@ -704,7 +704,7 @@ class Composer:
 				elif content.strip():
 					self.suggestion = "Show me a concrete example."
 
-		self.inputHint.configure(text=self.suggestion or "Ask anything, or attach an image", cursor="hand2" if self.suggestion else "xterm")
+		self.inputHint.configure(text=self.suggestion or "Ask anything, or attach an image", cursor="xterm")
 
 	def refreshWorkingFolder(self) -> None:
 		project: str = self.draftProject or self.chatPath(self.current["id"]).parent.name
