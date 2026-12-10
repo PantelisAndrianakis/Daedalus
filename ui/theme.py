@@ -45,19 +45,73 @@ def insertTable(view: tk.Text, rows: list[list[str]], source: str) -> None:
 	view.window_create("end", window=frame, padx=10, pady=6)
 	view.insert("end", "\n")
 
+# ponytail: one small colouring for every language, line by line, so a string or comment that spans lines loses its colour after the first. Swap in a real highlighter if that starts to matter.
+KEYWORDS: frozenset[str] = frozenset("""def class return if elif else for while in not and or is import from as try except finally with lambda yield pass break continue raise None True False async await
+function const let var new this null undefined true false typeof switch case default throw catch public private protected static final void int float double bool boolean string char long short unsigned struct enum interface extends implements
+package namespace using fn mut impl pub use match where type func go defer select chan map range end then do local nil echo fi done esac export self super trait override virtual template include define""".split())
+HASH_COMMENTS: frozenset[str] = frozenset(("python", "py", "sh", "bash", "shell", "zsh", "powershell", "ps1", "yaml", "yml", "toml", "ruby", "rb", "perl", "r", "ini", "dockerfile", "makefile", "cmake"))
+DASH_COMMENTS: frozenset[str] = frozenset(("sql", "lua", "haskell"))
+PLAIN_BLOCKS: frozenset[str] = frozenset(("", "text", "txt", "output", "console", "log", "plain", "markdown", "md"))
+COLORS: dict[str, str] = {"synComment": "#6f7787", "synString": "#a5d6a7", "synNumber": "#f0b47a", "synKeyword": "#8fb4ff"}
+
+def insertCode(view: tk.Text, language: str, lines: list[str], baseTag: str) -> None:
+	"""A code block: a small header with its language and a Copy link, then the code, coloured when the language is named."""
+	taken: set[str] = {name for name in view.tag_names() if name.startswith("codeCopy") and view.tag_ranges(name)}
+	link: str = next(f"codeCopy{number}" for number in range(len(taken) + 1) if f"codeCopy{number}" not in taken)
+	source: str = "\n".join(lines)
+	view.tag_configure("codeHead", foreground=MUTED, font=(UI_FONT, 8), spacing1=6)
+	for name, color in COLORS.items():
+		view.tag_configure(name, foreground=color)
+
+	def copy(event: tk.Event) -> str:
+		view.clipboard_clear()
+		view.clipboard_append(source)
+		# The transcript is read-only between redraws.
+		state: str = str(view.cget("state"))
+		view.configure(state="normal")
+		first, last = view.tag_ranges(link)[:2]
+		view.insert(first, "Copied", view.tag_names(first))
+		view.delete(f"{first}+6c", f"{last}+6c")
+		view.configure(state=state)
+		return "break"
+
+	view.tag_bind(link, "<Button-1>", copy)
+	view.tag_bind(link, "<Enter>", lambda event: view.configure(cursor="hand2"))
+	view.tag_bind(link, "<Leave>", lambda event: view.configure(cursor="xterm"))
+	view.insert("end", (language or "code") + "   ", (baseTag, "code", "codeHead"))
+	view.insert("end", "Copy", (baseTag, "code", "codeHead", link))
+	view.insert("end", "\n", (baseTag, "code", "codeHead"))
+	comment: str = r"#.*" if language in HASH_COMMENTS else r"--.*" if language in DASH_COMMENTS else r"//.*|/\*.*?\*/"
+	token: re.Pattern = re.compile(r"(?P<synString>\"(?:\\.|[^\"\\])*\"|'(?:\\.|[^'\\])*')|(?P<synComment>" + comment + r")|(?P<synNumber>\b\d[\w.]*)|(?P<word>[A-Za-z_]\w*)")
+	for line in lines:
+		if language in PLAIN_BLOCKS:
+			view.insert("end", line + "\n", (baseTag, "code"))
+			continue
+		if language in ("diff", "patch"):
+			view.insert("end", line + "\n", (baseTag, "code", "synString" if line.startswith("+") else "synNumber" if line.startswith("-") else "synComment" if line.startswith("@") else "code"))
+			continue
+		position: int = 0
+		for found in token.finditer(line):
+			kind: str = found.lastgroup
+			if kind == "word" and found[0] not in KEYWORDS:
+				continue
+			view.insert("end", line[position:found.start()], (baseTag, "code"))
+			view.insert("end", found[0], (baseTag, "code", "synKeyword" if kind == "word" else kind))
+			position = found.end()
+		view.insert("end", line[position:] + "\n", (baseTag, "code"))
+
 def insertMarkdown(view: tk.Text, text: str, baseTag: str, image: Callable[[str], bool] | None = None) -> None:
 	"""Light markdown: ``` code blocks, # headings, - bullets, **bold**, `code`, | tables | and, where the caller can show them, ![images](path) on a line of their own."""
-	inCode: bool = False
 	lines: list[str] = text.split("\n")
 	index: int = 0
 	while index < len(lines):
 		line: str = lines[index]
 		index += 1
 		if line.strip().startswith("```"):
-			inCode = not inCode
-			continue
-		if inCode:
-			view.insert("end", line + "\n", (baseTag, "code"))
+			# Up to the closing fence, or the end of a reply that was cut off inside the block.
+			last: int = next((number for number in range(index, len(lines)) if lines[number].strip().startswith("```")), len(lines))
+			insertCode(view, line.strip()[3:].strip().lower(), lines[index:last], baseTag)
+			index = last + 1
 			continue
 		if line.lstrip().startswith("|") and index < len(lines) and "-" in lines[index] and TABLE_RULE.fullmatch(lines[index]):
 			# The header, then every row after the rule line.
