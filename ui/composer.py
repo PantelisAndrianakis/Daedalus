@@ -1073,11 +1073,12 @@ class Composer:
 		return True
 
 	def renderDiff(self, changed: str) -> None:
-		"""One edit in the transcript: a line per file with its added and removed line counts, then the changed lines in green and red."""
+		"""One edit in the transcript: a line per file with its added and removed line counts. A click on that line opens the changed lines in green and red, and closes them again."""
 		if self.view.get("end-2c") != "\n":
 			self.view.insert("end", "\n")
 		lines: list[str] = [line.rstrip("\r") for line in changed.split("\n")]
 		shown: int = 0
+		hidden: str = ""
 		# A new file is compared with nothing, which the comparison writes as one removed empty line; a deleted file the other way round.
 		empty: str = ""
 		for index, line in enumerate(lines):
@@ -1093,18 +1094,39 @@ class Composer:
 				body = [item for item in body if item != empty or not empty]
 				added: int = sum(1 for item in body if item.startswith("+") and not item.startswith("+++ "))
 				removed: int = sum(1 for item in body if item.startswith("-") and not item.startswith("--- "))
-				self.view.insert("end", {"create": "Created ", "delete": "Deleted ", "modify": "Edited "}[head[2]] + head[1] + f"  (+{added} -{removed})\n", ("diffHead",))
+				taken: set[str] = {name for name in self.view.tag_names() if name.startswith("diffToggle") and self.view.tag_ranges(name)}
+				number: int = next(number for number in range(len(taken) + 1) if f"diffToggle{number}" not in taken)
+				hidden = f"diffBody{number}"
+				# Which edits the reader opened, so they stay open when the chat is drawn again.
+				key: tuple[str, str] = (changed, head[1])
+				self.view.tag_configure(hidden, elide=key not in self.openDiffs)
+
+				def toggle(event: tk.Event, link: str = f"diffToggle{number}", body: str = hidden, key: tuple[str, str] = key) -> str:
+					closed: bool = key in self.openDiffs
+					self.openDiffs.remove(key) if closed else self.openDiffs.add(key)
+					self.view.tag_configure(body, elide=closed)
+					self.view.configure(state="normal")
+					first: str = str(self.view.tag_ranges(link)[0])
+					self.view.insert(first, "\u25b8" if closed else "\u25be", self.view.tag_names(first))
+					self.view.delete(f"{first}+1c")
+					self.view.configure(state="disabled")
+					return "break"
+
+				self.view.tag_bind(f"diffToggle{number}", "<Button-1>", toggle)
+				self.view.tag_bind(f"diffToggle{number}", "<Enter>", lambda event: self.view.configure(cursor="hand2"))
+				self.view.tag_bind(f"diffToggle{number}", "<Leave>", lambda event: self.view.configure(cursor="xterm"))
+				self.view.insert("end", ("\u25be" if key in self.openDiffs else "\u25b8") + " " + {"create": "Created ", "delete": "Deleted ", "modify": "Edited "}[head[2]] + head[1] + f"  (+{added} -{removed})\n", ("diffHead", f"diffToggle{number}"))
 				shown = 0
 			elif line.startswith(("--- ", "+++ ")) or (empty and line == empty):
 				continue
 			else:
 				shown += 1
-				# ponytail: 80 lines per file in the chat, the rest counted. Add a full view when long edits need reading here.
-				if shown == 81:
-					self.view.insert("end", "... more changed lines not shown\n", ("diffPlain",))
-				if shown > 80:
+				# ponytail: 400 lines per file in the chat, the rest counted. Add a full view when long edits need reading here.
+				if shown == 401:
+					self.view.insert("end", "... more changed lines not shown\n", ("diffPlain", hidden))
+				if shown > 400:
 					continue
-				self.view.insert("end", line + "\n", ("diffAdd" if line.startswith("+") else "diffRemove" if line.startswith("-") else "diffPlain",))
+				self.view.insert("end", line + "\n", ("diffAdd" if line.startswith("+") else "diffRemove" if line.startswith("-") else "diffPlain", hidden))
 
 	def showPlan(self, message: dict) -> None:
 		"""Draw the reply's checklist, or redraw it in place when the model advances it. A new one goes above the reply's activity row."""

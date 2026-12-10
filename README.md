@@ -100,7 +100,7 @@ The permission button above the message box has three modes. Ask first asks befo
 
 Under each reply sits a small Copy link, and under the last one Regenerate. Replies are drawn from their Markdown as they are typed out: headings, numbered and nested lists, checkboxes, quotes, rules, bold, italics, strikethrough and links that open in your browser on a click. Code blocks in a reply are coloured by language and carry a Copy link. Replies can also hold tables and pictures: a Markdown table is drawn as a table (right-click copies it), and an image file on this computer written as `![name](path)` is shown in the chat.
 
-When the model edits, creates, moves or deletes a file, the chat shows the change under the reply: the file with its added and removed line counts, then the changed lines in green and red.
+When the model edits, creates, moves or deletes a file, the chat shows the change under the reply: one line per file with its added and removed line counts. Click that line to open the changed lines in green and red, and again to close them.
 
 For a code review, right-click a project with a working folder and choose Review changes: uncommitted changes, the last commit or everything that differs from a branch. A new chat reports the problems it finds, with file and line, and changes nothing.
 

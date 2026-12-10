@@ -84,6 +84,8 @@ class Launcher(Theme, Dialogs, Sidebar, Composer, SettingsPanel, ConversationSto
 		# Where the stretch of reply text being typed out starts in the reply's content, and the timer that formats it.
 		self.liveOffset: int | None = None
 		self.liveTimer: str | None = None
+		# The edits in the chat whose changed lines the reader opened.
+		self.openDiffs: set[tuple[str, str]] = set()
 		# Plan first: replies investigate and plan, with every changing tool switched off. Not kept across restarts.
 		self.planning: bool = False
 		self.chatBusy: bool = False
