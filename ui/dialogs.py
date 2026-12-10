@@ -21,7 +21,6 @@ class Dialogs:
 		window.title(title)
 		window.transient(self.root)
 		window.bind("<Escape>", lambda event: window.destroy())
-		ttk.Label(window, text=title, font=(UI_FONT, 15, "bold")).pack(anchor="w", padx=22, pady=(20, 12))
 		return window
 
 	def showDialog(self, window: tk.Toplevel, focus: tk.Widget) -> None:
