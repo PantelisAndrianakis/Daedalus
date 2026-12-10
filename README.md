@@ -10,6 +10,8 @@ Run `Start Daedalus.bat` on Windows or `bash "Start Daedalus.sh"` on Linux. The 
 
 The local server targets NVIDIA GPUs. Git, Blender, ffmpeg and the provider command-line tools are only needed for their own features.
 
+The interface comes in eleven languages: English, Chinese, German, Greek, Spanish, French, Italian, Japanese, Korean, Portuguese and Russian. Pick one under Settings, System, Language; it applies the next time Daedalus starts. Each language is one text file in `media/lang` with its flag beside it, a line per piece of interface text, so a wording can be corrected or a language added by editing a file. The choices in drop-down lists, what the model writes and the names of its tool steps stay as they are.
+
 ## Choose a model
 
 - **Local** - Enter a Hugging Face repository, choose **List files**, pick a GGUF model and an optional vision projector, then **Download**. Change it later under **Settings > Local model**, where **Add model** also accepts a direct GGUF link.

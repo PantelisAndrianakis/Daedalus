@@ -23,6 +23,7 @@ from chat.generation import ChatGeneration
 from chat import recall, schedules
 from chat.gateway import Telegram, chatIds
 from chat.providers import ProviderControls
+from ui import lang
 from ui.glow import Glow
 from core.embedder import Embedder
 from core import voice
@@ -41,6 +42,8 @@ class Launcher(Theme, Dialogs, Sidebar, Composer, SettingsPanel, ConversationSto
 		self.plugins = _plugins.Manager(Path(HERE, "plugins"))
 		self.firstRun: bool = not os.path.exists(SETTINGS_PATH)
 		self.settings: dict = loadSettings()
+		# Before the first widget: the translation hooks in where widgets take their text.
+		lang.install(self.settings.get("language", "en"))
 		setPort(self.settings["port"])
 		self.events: EventQueue = queue.Queue()
 		for folder in (self.plugins.root, Path(HERE, "llama.cpp"), Path(HERE, "backup"), Path(HERE, self.settings["models_dir"])):
@@ -48,7 +51,7 @@ class Launcher(Theme, Dialogs, Sidebar, Composer, SettingsPanel, ConversationSto
 				folder.mkdir(parents=True, exist_ok=True)
 			except OSError as error:
 				_logs.failure("daedalus", "Cannot create startup folder", error)
-				self.events.put(("log", f"Cannot create {folder}: {error}"))
+				self.events.put(("log", lang.tr("Cannot create {0}: {1}").format(folder, error)))
 
 		self.proc: subprocess.Popen | None = None
 		# True while generate_image or generate_video has llama-server stopped on purpose.
@@ -323,7 +326,7 @@ class Launcher(Theme, Dialogs, Sidebar, Composer, SettingsPanel, ConversationSto
 				self.showContext()
 				self.status.config(text=str(value))
 				if not self.chatBusy and not self.pendingSend:
-					self.showChatStatus(f"Model: {value}", transient=True)
+					self.showChatStatus(lang.tr("Model: {0}").format(value), transient=True)
 			elif kind == "desktop_stop":
 				_logs.record("desktop", "Emergency stop")
 				if self.desktop is value:
@@ -396,7 +399,7 @@ class Launcher(Theme, Dialogs, Sidebar, Composer, SettingsPanel, ConversationSto
 					self.suggestReply()
 			elif kind == "recap":
 				self.showChatStatus("")
-				self.prompt("Recap: " + value[0], value[1])
+				self.prompt(lang.tr("Recap: {0}").format(value[0]), value[1])
 			elif kind == "gateway_status":
 				self.gatewayNote.configure(text=value)
 			elif kind == "remote_test":

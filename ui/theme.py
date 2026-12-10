@@ -9,7 +9,9 @@ from tkinter import ttk
 
 from PIL import Image, ImageDraw, ImageTk
 
+from ui import lang
 from core.config import IS_WINDOWS, UI_FONT
+from ui.lang import Raw
 
 SHELL: str = "#121215"
 WORKSPACE: str = "#09090b"
@@ -40,7 +42,7 @@ def insertTable(view: tk.Text, rows: list[list[str]], source: str) -> None:
 	for number, row in enumerate(rows):
 		for column in range(width):
 			# The markers of bold and code are dropped: a cell is one plain label.
-			cell: tk.Label = tk.Label(frame, text=re.sub(r"\*\*|`", "", row[column] if column < len(row) else ""), bg=WORKSPACE, fg=TEXT if number == 0 else "#c6c6cf", font=(UI_FONT, 10, "bold" if number == 0 else "normal"), wraplength=320, justify="left", anchor="nw", padx=10, pady=6)
+			cell: tk.Label = tk.Label(frame, text=Raw(re.sub(r"\*\*|`", "", row[column] if column < len(row) else "")), bg=WORKSPACE, fg=TEXT if number == 0 else "#c6c6cf", font=(UI_FONT, 10, "bold" if number == 0 else "normal"), wraplength=320, justify="left", anchor="nw", padx=10, pady=6)
 			cell.grid(row=number, column=column, sticky="nsew", pady=(0, 1))
 			cell.bind("<Button-3>", lambda event: menu.tk_popup(event.x_root, event.y_root))
 			cell.bind("<MouseWheel>", lambda event: view.event_generate("<MouseWheel>", delta=event.delta) or "break")
@@ -75,16 +77,17 @@ def insertCode(view: tk.Text, language: str, lines: list[str], baseTag: str) -> 
 		state: str = str(view.cget("state"))
 		view.configure(state="normal")
 		first, last = view.tag_ranges(link)[:2]
-		view.insert(first, "Copied", view.tag_names(first))
-		view.delete(f"{first}+6c", f"{last}+6c")
+		done: str = lang.tr("Copied")
+		view.insert(first, done, view.tag_names(first))
+		view.delete(f"{first}+{len(done)}c", f"{last}+{len(done)}c")
 		view.configure(state=state)
 		return "break"
 
 	view.tag_bind(link, "<Button-1>", copy)
 	view.tag_bind(link, "<Enter>", lambda event: view.configure(cursor="hand2"))
 	view.tag_bind(link, "<Leave>", lambda event: view.configure(cursor="xterm"))
-	view.insert("end", (language or "code") + "   ", (baseTag, "code", "codeHead"))
-	view.insert("end", "Copy", (baseTag, "code", "codeHead", link))
+	view.insert("end", "{}   ".format((language or lang.tr("code"))), (baseTag, "code", "codeHead"))
+	view.insert("end", lang.tr("Copy"), (baseTag, "code", "codeHead", link))
 	view.insert("end", "\n", (baseTag, "code", "codeHead"))
 	comment: str = r"#.*" if language in HASH_COMMENTS else r"--.*" if language in DASH_COMMENTS else r"//.*|/\*.*?\*/"
 	token: re.Pattern = re.compile(r"(?P<synString>\"(?:\\.|[^\"\\])*\"|'(?:\\.|[^'\\])*')|(?P<synComment>" + comment + r")|(?P<synNumber>\b\d[\w.]*)|(?P<word>[A-Za-z_]\w*)")

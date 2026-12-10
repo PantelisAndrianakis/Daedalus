@@ -15,6 +15,7 @@ from tools import _board, _notify, _plugin_ui
 
 from chat.conversations import nowIso
 from chat import recall, trajectories
+from ui import lang
 from core.config import CONV_DIR, UI_FONT, validComponent, writeJson
 from core.server import postJson, serverReady
 from ui.theme import EDGE, MUTED, PANEL, SHELL, TEXT, roundedPanel
@@ -121,7 +122,7 @@ class Sidebar:
 		try:
 			_notify.install()
 		except Exception as error:
-			self.prompt("Install", f"Could not create the shortcuts: {error}")
+			self.prompt("Install", lang.tr("Could not create the shortcuts: {0}").format(error))
 			return
 		self.installButton.destroy()
 		self.showChatStatus("Daedalus is now in the Start menu and on the desktop." if os.name == "nt" else "Daedalus is now in the applications menu and on the desktop.", transient=True)
@@ -496,7 +497,7 @@ class Sidebar:
 
 		note: str = "Time includes tools and approval waits. Regenerated responses count separately."
 		if counts["partial"]:
-			note = "Partial totals. Some usage was unavailable. " + note
+			note = lang.tr("Partial totals. Some usage was unavailable. {0}").format(note)
 		ttk.Label(window, text=note, wraplength=360, foreground=MUTED).pack(anchor="w", padx=22)
 		close = ttk.Button(window, text="Close", style="Action.TButton", command=window.destroy)
 		close.pack(anchor="e", padx=22, pady=16)
@@ -510,7 +511,7 @@ class Sidebar:
 			self.prompt("Task board", "Set a working folder for this project first, under Edit project. The board belongs to that folder.")
 			return
 		path: Path = Path(folder)
-		window: tk.Toplevel = self.dialog("Task board: " + project)
+		window: tk.Toplevel = self.dialog(lang.tr("Task board: {0}").format(project))
 		window.minsize(1100, 420)
 		body: tk.Frame = tk.Frame(window, bg=SHELL, padx=18, pady=14)
 		body.pack(fill="both", expand=True)
@@ -532,7 +533,7 @@ class Sidebar:
 			try:
 				found: list[dict] = _board.cards(path)
 			except sqlite3.Error as error:
-				note.configure(text=f"Cannot read the board: {error}", fg="#e0a070")
+				note.configure(text=lang.tr("Cannot read the board: {0}").format(error), fg="#e0a070")
 				return
 			for index, column in enumerate(_board.COLUMNS):
 				held: list[dict] = [card for card in found if card["column"] == column]
@@ -585,9 +586,9 @@ class Sidebar:
 		try:
 			written: int = trajectories.export(chats, Path(chosen)) if training else trajectories.markdown(chats, Path(chosen))
 		except OSError as error:
-			self.prompt("Export", f"Cannot write the file: {error}")
+			self.prompt("Export", lang.tr("Cannot write the file: {0}").format(error))
 			return
-		self.prompt("Export", f"Wrote {written} chat" + ("" if written == 1 else "s") + f" to {chosen}." + (" Each line holds one chat's requests and replies; stopped and failed replies are left out. Saved chats keep no tool calls: switch on Settings, Generation, Training data to record those from now on." if training else ""))
+		self.prompt("Export", lang.tr("Chats written: {0}, to {1}.").format(written, chosen) + (" " + lang.tr("Each line holds one chat's requests and replies; stopped and failed replies are left out. Saved chats keep no tool calls: switch on Settings, Generation, Training data to record those from now on.") if training else ""))
 
 	def recapChat(self) -> None:
 		"""Ask the local model what the open chat has been about and show the answer; the chat itself is not changed."""
@@ -607,7 +608,7 @@ class Sidebar:
 			try:
 				text: str = (postJson("/v1/chat/completions", {"messages": request, "max_tokens": 1500}, 300)["choices"][0]["message"]["content"] or "").strip() or "The model gave no recap."
 			except (OSError, ValueError, KeyError, IndexError, TypeError) as error:
-				text = f"The recap failed: {error}"
+				text = lang.tr("The recap failed: {0}").format(error)
 			self.events.put(("recap", (title, text)))
 
 		threading.Thread(target=work, daemon=True).start()
@@ -732,7 +733,7 @@ class Sidebar:
 	def deleteChat(self) -> None:
 		if self.current is None or self.current not in self.conversations or self.chatBusy:
 			return
-		if not self.prompt("Delete chat", f"Delete \"{self.current['title']}\"? This cannot be undone.", "Delete"):
+		if not self.prompt("Delete chat", lang.tr("Delete \"{0}\"? This cannot be undone.").format(self.current['title']), "Delete"):
 			return
 		chatId: str = self.current["id"]
 		path: Path = self.chatPath(chatId)

@@ -1,0 +1,84 @@
+"""Interface translations. media/lang/<code>.txt holds one 'English text=translation' line per piece of interface text; the English text in the code is the key, so a missing line just stays English."""
+import os
+import re
+import tkinter as tk
+
+from core.config import HERE
+
+LANG_DIR: str = os.path.join(HERE, "media", "lang")
+# English text -> text of the chosen language; empty for English.
+TABLE: dict[str, str] = {}
+# The places of a message that the code fills in: {0}, {1:,}, also the doubled braces of a literal one.
+PLACES: re.Pattern = re.compile(r"\{\{|\}\}|\{[^{}]*\}")
+
+class Raw(str):
+	"""Text a widget shows as it is: content such as a table cell of a reply, never interface text."""
+
+def read(code: str) -> dict[str, str]:
+	"""The lines of one language file as key -> text; '#' lines are comments and \\n stands for a line break."""
+	table: dict[str, str] = {}
+	with open(os.path.join(LANG_DIR, code + ".txt"), encoding="utf-8-sig") as file:
+		for line in file:
+			if line.strip() and not line.startswith("#") and "=" in line:
+				key, text = line.rstrip("\n").split("=", 1)
+				# A text whose {0} places differ from the English would crash or lose a value when it is filled in, so it stays English.
+				if sorted(PLACES.findall(key)) == sorted(PLACES.findall(text)):
+					table[key.replace("\\n", "\n")] = text.replace("\\n", "\n")
+	return table
+
+def names() -> dict[str, str]:
+	"""Language name -> code for every readable file, English first."""
+	found: dict[str, str] = {}
+	try:
+		for name in sorted(os.listdir(LANG_DIR), key=lambda name: (name != "en.txt", name)):
+			if name.endswith(".txt"):
+				found[read(name[:-4]).get("lang.name", name[:-4])] = name[:-4]
+	except (OSError, UnicodeDecodeError):
+		pass
+	return found or {"English": "en"}
+
+def tr(text: str) -> str:
+	"""The text in the chosen language, with the spaces around it kept; unknown text and content marked Raw come back unchanged."""
+	if type(text) is not str or not TABLE:
+		return text
+	core: str = text.strip()
+	return text.replace(core, TABLE[core], 1) if core in TABLE else text
+
+def install(code: str) -> None:
+	"""Switch the interface to one language. Called once, before any widget is built."""
+	if code == "en":
+		return
+	try:
+		TABLE.update(read(code))
+	except (OSError, UnicodeDecodeError):
+		return
+	TABLE.pop("lang.name", None)
+	# ponytail: one hook where tkinter turns widget options into Tcl, so every text= and label= is translated without a tr() at each of several hundred call sites. Text put together from pieces, text inserted into the chat and combobox values do not pass here and stay English; wrap those in tr() where it matters.
+	options = tk.Misc._options
+	title = tk.Wm.wm_title
+
+	def translatedOptions(self: tk.Misc, cnf: dict | tuple | None, kw: dict | None = None) -> tuple:
+		merged: dict | None = tk._cnfmerge((cnf, kw)) if kw else tk._cnfmerge(cnf)
+		if isinstance(merged, dict) and (type(merged.get("text")) is str or type(merged.get("label")) is str):
+			merged = dict(merged)
+			for key in ("text", "label"):
+				if type(merged.get(key)) is str:
+					merged[key] = tr(merged[key])
+		return options(self, merged)
+
+	def translatedTitle(self: tk.Wm, string: str | None = None) -> str:
+		return title(self, tr(string) if string is not None else None)
+
+	tk.Misc._options = translatedOptions
+	tk.Wm.wm_title = tk.Wm.title = translatedTitle
+
+if __name__ == "__main__":
+	# Self-check: every language file has exactly the keys of en.txt, and no translation is empty.
+	english: dict[str, str] = read("en")
+	assert all(key == text for key, text in english.items() if key != "lang.name"), "en.txt: a text differs from its key"
+	for name, code in names().items():
+		table: dict[str, str] = read(code)
+		assert set(table) == set(english), (code, sorted(set(table) ^ set(english))[:5])
+		assert all(text.strip() for text in table.values()), code
+		assert all(key.count("\n") == text.count("\n") for key, text in table.items() if key.count("\n") < 3), code
+	print("lang ok,", len(names()), "languages,", len(english) - 1, "texts")

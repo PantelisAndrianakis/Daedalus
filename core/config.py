@@ -69,6 +69,8 @@ DEFAULTS: dict = {
 	"goal_enabled": False,
 	"last_chat": "",
 	"auto_update": True,
+	# Interface language: the name of a file in media/lang, without .txt.
+	"language": "en",
 	"sandbox_shell": False,
 	# In Ask first mode, let the local model approve routine actions and put only the rest to the user.
 	"auto_review": False,

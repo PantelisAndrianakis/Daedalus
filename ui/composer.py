@@ -32,6 +32,7 @@ ICON_FONT: str = "Segoe MDL2 Assets"
 # Copy, Fork and Regenerate in that font, and the tick shown after a copy.
 ICONS: dict[str, str] = {"Copy": "\ue8c8", "Fork": "\uf003", "Regenerate": "\ue72c", "Copied": "\ue73e"}
 
+from ui import lang
 from ui.theme import EDGE, MONO_FONT, MUTED, PANEL, SHELL, TEXT, WORKSPACE, insertMarkdown, roundedPanel
 
 # Windows Tk uses Mod1 for Num Lock and a separate flag for Alt.
@@ -108,7 +109,7 @@ class Composer:
 			recorder.start()
 		except OSError as error:
 			_logs.record("daedalus", "Dictation could not record", error)
-			self.showChatStatus(f"Cannot record: {error}", transient=True)
+			self.showChatStatus(lang.tr("Cannot record: {0}").format(error), transient=True)
 			return
 
 		self.recorder = recorder
@@ -136,7 +137,7 @@ class Composer:
 			except Exception as error:
 				# Any failure, from a missing package to a failed model download, must still release the mic button.
 				_logs.record("daedalus", "Dictation transcription failed", error)
-				self.events.put(("dictation", ("ERROR", f"Transcription failed: {error}")))
+				self.events.put(("dictation", ("ERROR", lang.tr("Transcription failed: {0}").format(error))))
 			finally:
 				clip.unlink(missing_ok=True)
 				self.events.put(("dictation", ("DONE", "")))
@@ -161,7 +162,7 @@ class Composer:
 	def setupVoice(self) -> None:
 		"""One-time download of faster-whisper and the Listen model chosen in Settings."""
 		size: str = voice.LISTEN_MODELS[voice.MODEL][2]
-		needs: str = f"the {voice.MODEL} speech model ({size})" if voice.installed() else f"the faster-whisper package (about 100 MB) and the {voice.MODEL} speech model ({size})"
+		needs: str = lang.tr("the {0} speech model ({1})").format(voice.MODEL, size) if voice.installed() else lang.tr("the faster-whisper package (about 100 MB) and the {0} speech model ({1})").format(voice.MODEL, size)
 
 		def work(status: Callable[[str], None], progress: Callable[[int, int], None]) -> None:
 			if not voice.installed():
@@ -169,7 +170,7 @@ class Composer:
 			status("Downloading the speech model...")
 			voice.downloadModel(progress)
 
-		self.downloadWindow("Voice input", f"Voice input runs offline on this computer. It needs a one-time download of {needs}.", work, "Voice input is ready. Click the mic to record.")
+		self.downloadWindow("Voice input", lang.tr("Voice input runs offline on this computer. It needs a one-time download of {0}.").format(needs), work, "Voice input is ready. Click the mic to record.")
 
 	def setupMemory(self) -> None:
 		"""One-time download of the model that finds memories by meaning."""
@@ -191,13 +192,13 @@ class Composer:
 				self.settings["embed_declined"] = True
 				writeJson(Path(SETTINGS_PATH), {**loadSettings(), "embed_declined": True})
 
-		self.downloadWindow("Memory", "Long-term memory finds earlier chats by meaning with a small model that runs offline on this computer's CPU, about 1 GB of RAM for the smallest. It needs a one-time download of " + next((f"{name} ({size})" for name, (repo, file, size) in EMBED_MODELS.items() if file == self.settings["embed_file"]), self.settings["embed_file"]) + ". Without it memory still works by matching words.", work, "Memory search by meaning is ready.", finish)
+		self.downloadWindow("Memory", lang.tr("Long-term memory finds earlier chats by meaning with a small model that runs offline on this computer's CPU, about 1 GB of RAM for the smallest. It needs a one-time download of {0}. Without it memory still works by matching words.").format(next((f"{name} ({size})" for name, (repo, file, size) in EMBED_MODELS.items() if file == self.settings["embed_file"]), self.settings["embed_file"])), work, "Memory search by meaning is ready.", finish)
 
 	def setupMedia(self, kind: str, label: str, finish: Callable[[bool], None] | None = None) -> None:
 		"""One-time download of stable-diffusion.cpp and the image or video model label."""
 		def work(status: Callable[[str], None], progress: Callable[[int, int], None]) -> None:
 			mediagen.install(status, progress)
-			status(f"Downloading {label}...")
+			status(lang.tr("Downloading {0}...").format(label))
 			mediagen.download(kind, label, progress)
 
 		self.downloadWindow(f"{kind.capitalize()} generation", mediagen.describe(kind, label), work, f"{label} is ready.", finish)
@@ -230,8 +231,8 @@ class Composer:
 				work(lambda line: self.events.put(("download", ("STATUS", line))), lambda received, total: self.events.put(("download", ("BYTES", (received, total)))))
 				self.events.put(("download", ("DONE", "")))
 			except Exception as error:
-				_logs.record("daedalus", f"{title} download failed", error)
-				self.events.put(("download", ("ERROR", f"Download failed: {error}")))
+				_logs.record("daedalus", lang.tr("{0} download failed").format(title), error)
+				self.events.put(("download", ("ERROR", lang.tr("Download failed: {0}").format(error))))
 
 		def begin() -> None:
 			self.downloadBusy = True
@@ -287,7 +288,7 @@ class Composer:
 		total: int = value[1][1]
 		scale: tuple[float, str] = (1e9, "GB") if total >= 2e9 else (1e6, "MB")
 		self.downloadBar.configure(value=1000 * received / total)
-		self.downloadStatus.configure(text=f"Downloading: {received / scale[0]:.1f} of {total / scale[0]:.1f} {scale[1]} ({100 * received / total:.0f}%)")
+		self.downloadStatus.configure(text=lang.tr("Downloading: {0:.1f} of {1:.1f} {2} ({3:.0f}%)").format(received / scale[0], total / scale[0], scale[1], 100 * received / total))
 
 	def buildChat(self, tab: ttk.Frame, icon: Image.Image) -> None:
 		panes: ttk.PanedWindow = ttk.PanedWindow(tab, orient="horizontal")
@@ -478,7 +479,7 @@ class Composer:
 		self.contextMeter.pack(side="right", padx=6)
 		# Chats whose tokens are being counted or were counted this session, so each is asked once.
 		self.contextCounting: set[str] = set()
-		self.contextMeter.bind("<Button-1>", lambda event: self.showChatStatus(f"{self.current.get('context', 0):,} of {self.contextSize:,} tokens in context. Older messages are summarized at {self.settings['compact_at']}%, or now with /compact.", transient=True))
+		self.contextMeter.bind("<Button-1>", lambda event: self.showChatStatus(lang.tr("{0:,} of {1:,} tokens in context. Older messages are summarized at {2}%, or now with /compact.").format(self.current.get('context', 0), self.contextSize, self.settings['compact_at']), transient=True))
 		self.chatTitle: tk.Label = tk.Label(context, bg="#101014", fg=MUTED, font=(UI_FONT, 9), anchor="w")
 		self.chatTitle.pack(side="left", padx=16)
 		self.projectArrow: tk.PhotoImage = tk.PhotoImage(width=14, height=6)
@@ -785,7 +786,7 @@ class Composer:
 				threading.Thread(target=count, daemon=True).start()
 			return
 		percent: int = min(100, used * 100 // self.contextSize)
-		self.contextMeter.config(text=f"Context {percent}%", fg="#e0b060" if 0 < self.settings["compact_at"] <= percent else MUTED)
+		self.contextMeter.config(text=lang.tr("Context {0}%").format(percent), fg="#e0b060" if 0 < self.settings["compact_at"] <= percent else MUTED)
 
 	def renderConversation(self) -> None:
 		self.showContext()
@@ -820,7 +821,7 @@ class Composer:
 		summary: dict | None = self.current.get("summary")
 		for index, message in enumerate(self.current["messages"]):
 			if summary and index == summary["upto"]:
-				self.view.insert("end", "\nThe model sees the messages above only as a summary now (the chat outgrew its context).\n", ("stats",))
+				self.view.insert("end", lang.tr("\nThe model sees the messages above only as a summary now (the chat outgrew its context).\n"), ("stats",))
 			if index:
 				self.view.insert("end", "\n", ())
 			self.renderMessage(message)
@@ -918,7 +919,7 @@ class Composer:
 				else:
 					subprocess.Popen(["xdg-open", str(path if path.is_dir() else path.parent)])
 		except (OSError, ValueError, tk.TclError) as error:
-			self.showChatStatus(f"Cannot open link: {error}", transient=True)
+			self.showChatStatus(lang.tr("Cannot open link: {0}").format(error), transient=True)
 		return "break"
 
 	def renderCapture(self, url: str, video: str = "", file: str = "") -> None:
@@ -926,7 +927,7 @@ class Composer:
 			return
 		photo = attachmentPreview(url, bounds=(420, 360))
 		if not photo:
-			self.view.insert("end", "[Screenshot unavailable]\n", ("stats",))
+			self.view.insert("end", lang.tr("[Screenshot unavailable]\n"), ("stats",))
 			return
 		self.capturePhotos.append(photo)
 		name: str = self.view.image_create("end", image=photo, padx=10, pady=8)
@@ -954,7 +955,7 @@ class Composer:
 						self.view.tag_add("thumbnail", name)
 						self.view.tag_add("user", name)
 					else:
-						self.view.insert("end", "[Preview unavailable]", ("stats",))
+						self.view.insert("end", lang.tr("[Preview unavailable]"), ("stats",))
 					self.view.insert("end", " ")
 				self.view.insert("end", "\n")
 			content: str = message["content"]
@@ -1071,7 +1072,7 @@ class Composer:
 			self.view.tag_bind(link, "<Enter>", lambda event, link=link, label=label: hover(event, link, "Fork from here" if label == "Fork" else label))
 			self.view.tag_bind(link, "<Leave>", lambda event, link=link: hover(event, link, None))
 			self.view.insert("end", "     " if number else "", tags)
-			self.view.insert("end", ICONS[label] if icons else "\u21bb Regenerate" if label == "Regenerate" else label, (*tags, link))
+			self.view.insert("end", (ICONS[label] if icons else (lang.tr("↻ Regenerate") if label == "Regenerate" else label)), (*tags, link))
 		self.view.insert("end", "\n", tags)
 
 	def replyImage(self, target: str) -> bool:
@@ -1144,7 +1145,7 @@ class Composer:
 				self.view.tag_bind(f"diffToggle{number}", "<Button-1>", toggle)
 				self.view.tag_bind(f"diffToggle{number}", "<Enter>", lambda event: self.view.configure(cursor="hand2"))
 				self.view.tag_bind(f"diffToggle{number}", "<Leave>", lambda event: self.view.configure(cursor="xterm"))
-				self.view.insert("end", ("\u25be" if key in self.openDiffs else "\u25b8") + " " + {"create": "Created ", "delete": "Deleted ", "modify": "Edited "}[head[2]] + head[1] + f"  (+{added} -{removed})\n", ("diffHead", f"diffToggle{number}"))
+				self.view.insert("end", ("\u25be" if key in self.openDiffs else "\u25b8") + " " + lang.tr({"create": "Created", "delete": "Deleted", "modify": "Edited"}[head[2]]) + " " + head[1] + f"  (+{added} -{removed})\n", ("diffHead", f"diffToggle{number}"))
 				shown = 0
 			elif line.startswith(("--- ", "+++ ")) or (empty and line == empty):
 				continue
@@ -1152,7 +1153,7 @@ class Composer:
 				shown += 1
 				# ponytail: 400 lines per file in the chat, the rest counted. Add a full view when long edits need reading here.
 				if shown == 401:
-					self.view.insert("end", "... more changed lines not shown\n", ("diffPlain", hidden))
+					self.view.insert("end", lang.tr("... more changed lines not shown\n"), ("diffPlain", hidden))
 				if shown > 400:
 					continue
 				self.view.insert("end", line + "\n", ("diffAdd" if line.startswith("+") else "diffRemove" if line.startswith("-") else "diffPlain", hidden))
@@ -1188,7 +1189,7 @@ class Composer:
 		if self.chatBusy and message is self.busyChat["messages"][-1]:
 			# Keep the live status beside the fixed-size animation.
 			seconds: int = int(time.monotonic() - self.chatStarted)
-			doing: str = (message.get("actions") or ["Thinking"])[-1].partition("\n")[0]
+			doing: str = (message.get("actions") or [lang.tr("Thinking")])[-1].partition("\n")[0]
 			if len(doing) > 70:
 				doing = doing[:69] + "\u2026"
 			position = self.view.index("end-1c" if position == "end" else position)
@@ -1197,15 +1198,15 @@ class Composer:
 			self.view.tag_add(tag, position, position + "+1c")
 			position = self.view.index(position + "+1c")
 			# ponytail: tokens are estimated at four characters each, since no provider reports a count mid-stream; the exact count shows when the reply ends.
-			self.view.insert(position, " " + doing + "   " + (f"{seconds // 60}m {seconds % 60}s" if seconds >= 60 else f"{seconds}s") + (f"  \u00b7  ~{self.liveChars // 4:,} tokens" if self.liveChars >= 4 else "") + ("  \u25bc" if expanded else "  \u25b6") + "\n", ("activityRow", tag))
+			self.view.insert(position, " {}   {}{}{}\n".format(doing, (f"{seconds // 60}m {seconds % 60}s" if seconds >= 60 else f"{seconds}s"), (lang.tr("  ·  ~{0:,} tokens").format(self.liveChars // 4) if self.liveChars >= 4 else ""), ("  ▼" if expanded else "  ▶")), ("activityRow", tag))
 			return
-		label: str = "Thinking & activity" if self.showThinking.get() else "Tool activity"
+		label: str = lang.tr("Thinking & activity" if self.showThinking.get() else "Tool activity")
 		count: int = len(message.get("actions", []))
 		parts: list[str] = [label]
 		if count:
 			parts.append(f"{count} event" if count == 1 else f"{count} events")
 		if self.chatBusy and message is self.busyChat["messages"][-1]:
-			parts.append("Working...")
+			parts.append(lang.tr("Working..."))
 		else:
 			duration = re.search(r"(\d+(?:\.\d+)? s)$", message.get("stats", ""))
 			if duration:
@@ -1281,7 +1282,7 @@ class Composer:
 				if stats and not stats.lower().startswith(("error", "stopped")):
 					text = text.rstrip() + "\n" + stats
 				tags: tuple = ("thinking", details) if text.strip() else ("thinking", details, "waitingActivity")
-				self.view.insert(tag + ".last", (text.rstrip() or "Waiting for activity...") + "\n", tags)
+				self.view.insert(tag + ".last", "{}\n".format((text.rstrip() or lang.tr("Waiting for activity..."))), tags)
 			self.activityHeader(index, not expanded)
 			self.view.configure(state="disabled")
 			break
@@ -1483,7 +1484,7 @@ class Composer:
 				if not self.modelReady():
 					return
 				skipReview: bool = self.autonomous and _desktop.fullAccess(self.desktop, self.current["id"])
-				if not skipReview and not self.prompt("Resume goal", f"{saved['objective'][:420]}\n\n{saved.get('note', '')[:400]}\n\nResume using the permissions shown in the composer.", "Resume"):
+				if not skipReview and not self.prompt("Resume goal", lang.tr("{0}\n\n{1}\n\nResume using the permissions shown in the composer.").format(saved['objective'][:420], saved.get('note', '')[:400]), "Resume"):
 					return
 				self.current["messages"].append({"role": "user", "content": "Resume the saved goal. Recheck current state before acting.\n" + saved["objective"]})
 				self.generate(saved)
@@ -1525,7 +1526,7 @@ class Composer:
 				if not self.busy:
 					self.start()
 					if not self.busy and not serverReady():
-						if self.chatStatus.cget("text").startswith("Model loading"):
+						if self.chatStatus.cget("text") == lang.tr("Model loading... Your message will send automatically."):
 							self.showChatStatus("Model did not start. Check Settings for details.")
 						return
 				self.pendingSend = draft
@@ -1545,7 +1546,7 @@ class Composer:
 			row: tk.Frame = tk.Frame(self.queueFrame, bg=PANEL)
 			row.pack(fill="x")
 			line: str = " ".join(text.split())
-			tk.Label(row, text="Queued: " + (line[:89] + "…" if len(line) > 90 else line), bg=PANEL, fg=MUTED, font=(UI_FONT, 9), anchor="w").pack(side="left", fill="x", expand=True)
+			tk.Label(row, text=lang.tr("Queued: {0}").format((line[:89] + "…" if len(line) > 90 else line)), bg=PANEL, fg=MUTED, font=(UI_FONT, 9), anchor="w").pack(side="left", fill="x", expand=True)
 			ttk.Button(row, text="✕", style="Tool.TButton", cursor="hand2", command=lambda index=index: self.dropQueued(index)).pack(side="right")
 			ttk.Button(row, text="✎ Edit", style="Tool.TButton", cursor="hand2", command=lambda index=index: self.editQueued(index)).pack(side="right")
 			ttk.Button(row, text="↑ Send now", style="Tool.TButton", cursor="hand2", command=lambda index=index: self.sendNow(index)).pack(side="right")
@@ -1667,7 +1668,7 @@ class Composer:
 		try:
 			writeJson(Path(SETTINGS_PATH), {**loadSettings(), key: enabled})
 		except OSError as error:
-			self.prompt("Could not save permissions", f"The change applies to this session only. {error}")
+			self.prompt("Could not save permissions", lang.tr("The change applies to this session only. {0}").format(error))
 
 	def restoreControls(self) -> None:
 		if self.historyIndex is not None:
@@ -1737,7 +1738,7 @@ class Composer:
 			if index is None:
 				return
 			target = list(windows)[index]
-			description = f"Allow this chat to inspect and operate {windows[target]} ({target})? Ask first and Autonomous still apply."
+			description = lang.tr("Allow this chat to inspect and operate {0} ({1})? Ask first and Autonomous still apply.").format(windows[target], target)
 
 		description += "\n\nWindow titles, accessible text and results go to the selected model. Desktop screenshots require confirmation unless both Full control and Autonomous are enabled. Press Ctrl+Alt+F12 or click the Desktop button to revoke access. "
 		if target:
@@ -1783,7 +1784,7 @@ class Composer:
 		elif choice == 2 and not self.autonomous:
 			model: str = self.chatModel.get()
 			disclosure: str = "" if model == LOCAL_MODEL else "\n\nThis provider can use its own tools and Daedalus tools. File contents, search results and command output can be sent to the cloud without further approval."
-			self.autonomous = self.prompt("Autonomous tools", f"Allow {model} and other selected providers to read and change files and run commands without asking?{disclosure}\n\nCommands run as you and can access other folders, credentials and the network. With Desktop Full control, all tool confirmations are skipped, including file deletion, plugin installation and MCP calls. Shell commands and native tools can act independently. This applies across chats, providers and restarts until you select Ask first. Cloud providers can receive your data.", "Enable") is not None
+			self.autonomous = self.prompt("Autonomous tools", lang.tr("Allow {0} and other selected providers to read and change files and run commands without asking?{1}\n\nCommands run as you and can access other folders, credentials and the network. With Desktop Full control, all tool confirmations are skipped, including file deletion, plugin installation and MCP calls. Shell commands and native tools can act independently. This applies across chats, providers and restarts until you select Ask first. Cloud providers can receive your data.").format(model, disclosure), "Enable") is not None
 
 
 		self.storeControl("autonomous", self.autonomous)

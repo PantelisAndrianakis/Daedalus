@@ -15,6 +15,7 @@ from tkinter import font, ttk
 
 from urllib.parse import urlsplit
 
+from PIL import Image, ImageTk
 from tools import _plugin_turn, _remote, _skills, _logs, _mcp, coding_tools
 from core import mediagen, voice
 from core import server as localServer
@@ -26,6 +27,7 @@ from core.models import ensureModel, isMmproj, lookupModel, missingModel, modelC
 from core.embedder import EMBED_MODELS
 from core.server import setPort
 from core.system import SYSTEM, describeSystem, detectSystem, recommendPreset
+from ui import lang
 from ui.theme import MONO_FONT, MUTED, PANEL, SHELL, TEXT, WORKSPACE, roundedPanel
 
 ALIGNMENTS: dict[str, str] = {"Left": "left", "Middle": "center", "Right": "right"}
@@ -358,7 +360,7 @@ class SettingsPanel:
 		for label, action in (("Benchmark", self.benchmark), ("Optimize", self.optimize), ("Open llama.cpp web UI", lambda: webbrowser.open(localServer.BASE_URL))):
 			ttk.Button(tools, text=label, command=action, style="Action.TButton", cursor="hand2").pack(side="left", padx=(0, 8))
 		section(server, 11, "Remote terminals")
-		tk.Label(server, text="Systems the model may run shell commands on with run_remote, each asked for approval like a local command: another machine over SSH, a running Docker container" + (" or a WSL distribution" if IS_WINDOWS else "") + ". SSH must sign in with a key, without a password prompt, to a host you have connected to once by hand.", bg=WORKSPACE, fg=MUTED, font=(UI_FONT, 9), wraplength=410, justify="left").grid(row=12, column=0, columnspan=3, sticky="w")
+		tk.Label(server, text=lang.tr("Systems the model may run shell commands on with run_remote, each asked for approval like a local command: another machine over SSH, a running Docker container{0}. SSH must sign in with a key, without a password prompt, to a host you have connected to once by hand.").format((lang.tr(" or a WSL distribution") if IS_WINDOWS else "")), bg=WORKSPACE, fg=MUTED, font=(UI_FONT, 9), wraplength=410, justify="left").grid(row=12, column=0, columnspan=3, sticky="w")
 		self.remoteView: tk.Text = tk.Text(server, height=5, wrap="word", bg=PANEL, fg=TEXT, font=(UI_FONT, 10), relief="flat", bd=0, padx=12, pady=10, highlightthickness=0, cursor="arrow", state="disabled")
 		self.remoteView.grid(row=13, column=0, columnspan=3, sticky="ew", pady=(8, 0))
 		self.remoteView.tag_configure("muted", foreground=MUTED)
@@ -370,7 +372,7 @@ class SettingsPanel:
 		field(server, 14, "Name", self.remoteName)
 		field(server, 15, "Target", self.remoteTarget)
 		ttk.Button(server, text="Add terminal", style="Apply.TButton", cursor="hand2", command=self.addRemote).grid(row=16, column=2, sticky="e", pady=8)
-		self.remoteNote: tk.Label = tk.Label(server, text="Target is one of: " + _remote.FORMATS + ".", bg=WORKSPACE, fg=MUTED, font=(UI_FONT, 9), wraplength=410, justify="left")
+		self.remoteNote: tk.Label = tk.Label(server, text=lang.tr("Target is one of: {0}.").format(_remote.FORMATS), bg=WORKSPACE, fg=MUTED, font=(UI_FONT, 9), wraplength=410, justify="left")
 		self.remoteNote.grid(row=17, column=0, columnspan=3, sticky="w")
 		self.refreshRemotes()
 
@@ -497,7 +499,7 @@ class SettingsPanel:
 
 		skills: tk.Frame = pages["Skills"]
 		section(skills, 0, "Saved skills")
-		tk.Label(skills, text="A skill is a procedure written once and followed in later chats, for a job that comes up again: how to cut a release, how you want reviews done. The names and descriptions are sent with every request and the model loads the one that fits. It can also save a skill itself after a job that worked, with your approval. Each is a SKILL.md file in " + str(_skills.ROOT) + ", the format plugin skills use.", bg=WORKSPACE, fg=MUTED, font=(UI_FONT, 9), wraplength=410, justify="left").grid(row=1, column=0, columnspan=3, sticky="w")
+		tk.Label(skills, text=lang.tr("A skill is a procedure written once and followed in later chats, for a job that comes up again: how to cut a release, how you want reviews done. The names and descriptions are sent with every request and the model loads the one that fits. It can also save a skill itself after a job that worked, with your approval. Each is a SKILL.md file in {0}, the format plugin skills use.").format(str(_skills.ROOT)), bg=WORKSPACE, fg=MUTED, font=(UI_FONT, 9), wraplength=410, justify="left").grid(row=1, column=0, columnspan=3, sticky="w")
 		self.skillView: tk.Text = tk.Text(skills, height=10, wrap="word", bg=PANEL, fg=TEXT, font=(UI_FONT, 10), relief="flat", bd=0, padx=12, pady=10, highlightthickness=0, cursor="arrow", state="disabled")
 		self.skillView.grid(row=2, column=0, columnspan=3, sticky="ew", pady=(8, 0))
 		self.skillView.tag_configure("muted", foreground=MUTED)
@@ -548,17 +550,50 @@ class SettingsPanel:
 		field(schedule, 5, "When", self.scheduleWhen)
 		self.scheduleProjects: ttk.Combobox = field(schedule, 6, "Project", self.scheduleProject, [NO_PROJECT], True)
 		ttk.Button(schedule, text="Add task", style="Apply.TButton", cursor="hand2", command=self.addSchedule).grid(row=7, column=2, sticky="e", pady=8)
-		self.scheduleNote: tk.Label = tk.Label(schedule, text="When is one of: " + schedules.FORMATS + ". Local time, 24 hour clock.", bg=WORKSPACE, fg=MUTED, font=(UI_FONT, 9), wraplength=410, justify="left")
+		self.scheduleNote: tk.Label = tk.Label(schedule, text=lang.tr("When is one of: {0}. Local time, 24 hour clock.").format(schedules.FORMATS), bg=WORKSPACE, fg=MUTED, font=(UI_FONT, 9), wraplength=410, justify="left")
 		self.scheduleNote.grid(row=8, column=0, columnspan=3, sticky="w")
 
 		system: tk.Frame = pages["System"]
-		section(system, 0, "Startup and updates")
-		toggle(system, 1, "Start the server when Daedalus opens", self.autoStart)
-		toggle(system, 2, "Update Daedalus automatically", self.autoUpdate)
-		toggle(system, 3, "Reopen last chat on startup", self.rememberChat)
-		section(system, 4, "Chat alignment")
+		section(system, 0, "Language")
+		# Name -> file name in media/lang. The texts are swapped in while the widgets are built, so a change shows after a restart.
+		self.languages: dict[str, str] = lang.names()
+		self.language: tk.StringVar = tk.StringVar(value=next((name for name, code in self.languages.items() if code == self.settings.get("language", "en")), "English"))
+		tk.Label(system, text="Language", bg=WORKSPACE, fg="#c8c8d0", anchor="w").grid(row=1, column=0, sticky="nw", padx=(0, 18), pady=5)
+		flags: tk.Frame = tk.Frame(system, bg=WORKSPACE)
+		flags.grid(row=1, column=1, columnspan=2, sticky="w")
+		# Tk drops an image nothing refers to, so the flags are kept here.
+		self.flagImages: list[ImageTk.PhotoImage] = []
+		cells: dict[str, tk.Frame] = {}
+
+		def pickLanguage(name: str) -> None:
+			self.language.set(name)
+			for other, cell in cells.items():
+				cell.configure(highlightbackground="#aecaff" if other == name else WORKSPACE)
+			self.saveFromUi()
+
+		for number, (name, code) in enumerate(self.languages.items()):
+			cell: tk.Frame = tk.Frame(flags, bg=WORKSPACE, highlightthickness=2, highlightbackground="#aecaff" if name == self.language.get() else WORKSPACE, cursor="hand2")
+			cell.grid(row=number // 6, column=number % 6, padx=(0, 6), pady=(0, 6))
+			cells[name] = cell
+			try:
+				# The flag sits beside the language file: media/lang/<code>.png.
+				with Image.open(os.path.join(lang.LANG_DIR, code + ".png")) as source:
+					self.flagImages.append(ImageTk.PhotoImage(source.convert("RGBA").resize((40, 30), Image.Resampling.LANCZOS)))
+				tk.Label(cell, image=self.flagImages[-1], bg=WORKSPACE).pack(padx=6, pady=(5, 0))
+			except (OSError, ValueError):
+				pass
+			# A language is named in its own language, whatever the interface speaks.
+			tk.Label(cell, text=lang.Raw(name), bg=WORKSPACE, fg="#c8c8d0", font=(UI_FONT, 8)).pack(padx=6, pady=(1, 4))
+			for part in (cell, *cell.winfo_children()):
+				part.bind("<Button-1>", lambda event, name=name: pickLanguage(name))
+		tk.Label(system, text="Applies the next time Daedalus starts.", bg=WORKSPACE, fg=MUTED, font=(UI_FONT, 8)).grid(row=2, column=1, columnspan=2, sticky="w")
+		section(system, 3, "Startup and updates")
+		toggle(system, 4, "Start the server when Daedalus opens", self.autoStart)
+		toggle(system, 5, "Update Daedalus automatically", self.autoUpdate)
+		toggle(system, 6, "Reopen last chat on startup", self.rememberChat)
+		section(system, 7, "Chat alignment")
 		self.alignments: dict[str, tk.StringVar] = {}
-		for row, (role, label) in enumerate((("user", "Your messages"), ("assistant", "AI replies")), start=5):
+		for row, (role, label) in enumerate((("user", "Your messages"), ("assistant", "AI replies")), start=8):
 			value: str = self.settings.get(role + "_alignment", "Left")
 			if value not in ALIGNMENTS:
 				value = "Left"
@@ -566,24 +601,24 @@ class SettingsPanel:
 			field(system, row, label, self.alignments[role], tuple(ALIGNMENTS), True)
 			self.view.tag_configure(role, justify=ALIGNMENTS[value])
 
-		section(system, 7, "Read aloud")
+		section(system, 10, "Read aloud")
 		self.speakReplies: tk.BooleanVar = tk.BooleanVar(value=self.settings["speak_replies"])
 		self.speakVoice: tk.StringVar = tk.StringVar(value=self.settings["speak_voice"] or DEFAULT_VOICE)
-		toggle(system, 8, "Read replies aloud when they finish", self.speakReplies)
+		toggle(system, 11, "Read replies aloud when they finish", self.speakReplies)
 		# Filled by a "voices" event: listing the installed voices takes a moment.
-		self.voiceBox: ttk.Combobox = field(system, 9, "Voice", self.speakVoice, [DEFAULT_VOICE], True)
+		self.voiceBox: ttk.Combobox = field(system, 12, "Voice", self.speakVoice, [DEFAULT_VOICE], True)
 		self.voiceBox.grid_configure(columnspan=1)
 		self.voiceBox.bind("<<ComboboxSelected>>", lambda event: self.saveFromUi())
-		ttk.Button(system, text="Test", style="Action.TButton", cursor="hand2", command=self.testVoice).grid(row=9, column=2, padx=(8, 0), sticky="ew")
-		self.voiceNote: tk.Label = tk.Label(system, text="Uses the voices installed in " + ("Windows; add more, and other languages, in Windows Settings, Time and language, Speech" if IS_WINDOWS else "espeak") + ". Code blocks are named, not read. Escape, a new message or the microphone stops the reading.", bg=WORKSPACE, fg=MUTED, font=(UI_FONT, 9), wraplength=410, justify="left")
-		self.voiceNote.grid(row=10, column=1, columnspan=2, sticky="w")
+		ttk.Button(system, text="Test", style="Action.TButton", cursor="hand2", command=self.testVoice).grid(row=12, column=2, padx=(8, 0), sticky="ew")
+		self.voiceNote: tk.Label = tk.Label(system, text=lang.tr("Uses the voices installed in {0}. Code blocks are named, not read. Escape, a new message or the microphone stops the reading.").format((lang.tr("Windows; add more, and other languages, in Windows Settings, Time and language, Speech") if IS_WINDOWS else lang.tr("espeak"))), bg=WORKSPACE, fg=MUTED, font=(UI_FONT, 9), wraplength=410, justify="left")
+		self.voiceNote.grid(row=13, column=1, columnspan=2, sticky="w")
 		threading.Thread(target=lambda: self.events.put(("voices", voice.voices())), daemon=True).start()
-		section(system, 11, "Hardware")
+		section(system, 14, "Hardware")
 		self.systemLabel: ttk.Label = ttk.Label(system, text="Detecting...", background=WORKSPACE, foreground=MUTED, wraplength=470)
-		self.systemLabel.grid(row=12, column=0, columnspan=3, sticky="ew")
-		section(system, 13, "Server log")
+		self.systemLabel.grid(row=15, column=0, columnspan=3, sticky="ew")
+		section(system, 16, "Server log")
 		self.log: tk.Text = tk.Text(system, wrap="word", font=(MONO_FONT, 9), width=1, height=14, bg=PANEL, fg=MUTED, insertbackground=TEXT, bd=0, padx=12, pady=10)
-		self.log.grid(row=14, column=0, columnspan=3, sticky="ew")
+		self.log.grid(row=17, column=0, columnspan=3, sticky="ew")
 		if _logs.warning:
 			self.write(_logs.warning)
 		for errorMessage in coding_tools.ERRORS:
@@ -600,9 +635,9 @@ class SettingsPanel:
 		try:
 			document: object = json.loads(config.read_text(encoding="utf-8-sig"))
 		except (OSError, ValueError) as error:
-			raise ValueError(f"{config} is not readable JSON. Fix or delete it first.") from error
+			raise ValueError(lang.tr("{0} is not readable JSON. Fix or delete it first.").format(config)) from error
 		if not isinstance(document, dict) or not isinstance(document.setdefault("mcpServers", {}), dict):
-			raise ValueError(f"{config} has no mcpServers object. Fix or delete it first.")
+			raise ValueError(lang.tr("{0} has no mcpServers object. Fix or delete it first.").format(config))
 		return document
 
 	def writeMcp(self, document: dict) -> None:
@@ -651,7 +686,7 @@ class SettingsPanel:
 	def onModelLookup(self, value: tuple) -> None:
 		kind, repo, name, found = value
 		if isinstance(found, str):
-			self.addNote.configure(text="Cannot add it: " + found[:300], fg="#e0a070")
+			self.addNote.configure(text=lang.tr("Cannot add it: {0}").format(found[:300]), fg="#e0a070")
 			return
 		if self.catalogError:
 			self.addNote.configure(text="models.json could not be read, so nothing is saved. Fix or delete the file and restart.", fg="#e0a070")
@@ -659,7 +694,7 @@ class SettingsPanel:
 		self.media[parseRepo(repo)[0]] = {"type": kind, "name": name, **found}
 		if not self.saveModelList():
 			return
-		self.addNote.configure(text=f"Added {name} ({sizeLabel(found)}). Pick it in the {kind.capitalize()} model list above; it downloads on first use.", fg=MUTED)
+		self.addNote.configure(text=lang.tr("Added {0} ({1}). Pick it in the {2} model list above; it downloads on first use.").format(name, sizeLabel(found), kind.capitalize()), fg=MUTED)
 		for variable in (self.addRepo, self.addName, self.addFile, self.addFps, self.addVram, self.addRam):
 			variable.set("")
 
@@ -675,7 +710,7 @@ class SettingsPanel:
 			return
 		del self.media[repo]
 		if self.saveModelList():
-			self.addNote.configure(text=f"Removed {name} from the list. Its downloaded files stay in the models folder.", fg=MUTED)
+			self.addNote.configure(text=lang.tr("Removed {0} from the list. Its downloaded files stay in the models folder.").format(name), fg=MUTED)
 
 	def saveModelList(self) -> bool:
 		"""Write models.json and show its entries in the four pickers at once."""
@@ -704,7 +739,7 @@ class SettingsPanel:
 		view.configure(state="normal")
 		view.delete("1.0", "end")
 		if not self.settings["remote_terminals"]:
-			view.insert("end", "No remote terminals.", "muted")
+			view.insert("end", lang.tr("No remote terminals."), "muted")
 		for name, target in self.settings["remote_terminals"].items():
 			view.insert("end", name + "  ")
 			view.insert("end", target, "muted")
@@ -730,7 +765,7 @@ class SettingsPanel:
 		saveSettings(self.settings)
 		self.remoteName.set("")
 		self.remoteTarget.set("")
-		self.remoteNote.configure(text=f"Added {name}. Click test to check that it answers.", fg=MUTED)
+		self.remoteNote.configure(text=lang.tr("Added {0}. Click test to check that it answers.").format(name), fg=MUTED)
 		self.refreshRemotes()
 
 	def removeRemote(self, name: str) -> None:
@@ -741,7 +776,7 @@ class SettingsPanel:
 	def testRemote(self, name: str) -> None:
 		"""Ask the terminal who and where it is, away from the window thread."""
 		target: str = self.settings["remote_terminals"][name]
-		self.remoteNote.configure(text=f"Testing {name}...", fg=MUTED)
+		self.remoteNote.configure(text=lang.tr("Testing {0}...").format(name), fg=MUTED)
 
 		def work() -> None:
 			try:
@@ -759,7 +794,7 @@ class SettingsPanel:
 		view.delete("1.0", "end")
 		found: list[tuple[str, str]] = _skills.catalog()
 		if not found:
-			view.insert("end", "No skills yet. Write one below, or ask in a chat: \"save how we did this as a skill\".", "muted")
+			view.insert("end", lang.tr("No skills yet. Write one below, or ask in a chat: \"save how we did this as a skill\"."), "muted")
 		for name, description in found:
 			view.insert("end", name, "title")
 			# One tag per link, so the click knows its skill.
@@ -779,7 +814,7 @@ class SettingsPanel:
 		self.skillName.set(name)
 		self.skillDescription.set(description)
 		self.skillBody.replace("1.0", "end", body)
-		self.skillNote.configure(text=f"Change {name}, then Save skill.", fg=MUTED)
+		self.skillNote.configure(text=lang.tr("Change {0}, then Save skill.").format(name), fg=MUTED)
 
 	def saveSkill(self) -> None:
 		name: str = self.skillName.get().strip()
@@ -792,11 +827,11 @@ class SettingsPanel:
 		self.skillName.set("")
 		self.skillDescription.set("")
 		self.skillBody.delete("1.0", "end")
-		self.skillNote.configure(text=f"Saved {name}. New chats see it from their next request.", fg=MUTED)
+		self.skillNote.configure(text=lang.tr("Saved {0}. New chats see it from their next request.").format(name), fg=MUTED)
 		self.refreshSkills()
 
 	def deleteSkill(self, name: str) -> None:
-		if not self.prompt("Delete skill", f"Delete the skill {name} and every file in its folder? This cannot be undone.", "Delete"):
+		if not self.prompt("Delete skill", lang.tr("Delete the skill {0} and every file in its folder? This cannot be undone.").format(name), "Delete"):
 			return
 		try:
 			_skills.delete(name)
@@ -818,11 +853,11 @@ class SettingsPanel:
 		view.delete("1.0", "end")
 		items: list[dict] = schedules.load()
 		if not items:
-			view.insert("end", "No scheduled tasks.", "muted")
+			view.insert("end", lang.tr("No scheduled tasks."), "muted")
 		for item in items:
 			number: int = item["id"]
 			view.insert("end", f"{item['when']}  ")
-			view.insert("end", ("paused" if item["paused"] else "next " + item["next"].replace("T", " ")[:16]) + ", " + (item["project"] if item["project"] in self.projects else NO_PROJECT).lower(), "muted")
+			view.insert("end", "{}, {}".format((lang.tr("paused") if item["paused"] else lang.tr("next {0}").format(item["next"].replace("T", " ")[:16])), (item["project"] if item["project"] in self.projects else NO_PROJECT).lower()), "muted")
 			# One tag per link, so the click knows its task.
 			for word in ("resume" if item["paused"] else "pause", "delete"):
 				view.insert("end", "  ")
@@ -840,7 +875,7 @@ class SettingsPanel:
 			return
 		self.schedulePrompt.set("")
 		self.scheduleWhen.set("")
-		self.scheduleNote.configure(text="Added. When is one of: " + schedules.FORMATS + ".", fg=MUTED)
+		self.scheduleNote.configure(text=lang.tr("Added. When is one of: {0}.").format(schedules.FORMATS), fg=MUTED)
 		self.refreshSchedules()
 
 	def changeSchedule(self, number: int, word: str) -> None:
@@ -859,27 +894,27 @@ class SettingsPanel:
 			held: dict[str, int] = recall.counts()
 			rows: list[tuple] = recall.overview()
 		except sqlite3.Error as error:
-			view.insert("end", f"Cannot read the memory store: {error}", "muted")
+			view.insert("end", lang.tr("Cannot read the memory store: {0}").format(error), "muted")
 			view.configure(state="disabled")
 			return
-		view.insert("end", f"{held.get('message', 0):,} pieces of chat, {held.get('fact', 0):,} facts, {held.get('wiki', 0):,} wiki pages, {held.get('episode', 0):,} chat records. {held['vectors']:,} can be found by meaning.\n", "muted")
+		view.insert("end", lang.tr("{0:,} pieces of chat, {1:,} facts, {2:,} wiki pages, {3:,} chat records. {4:,} can be found by meaning.\n").format(held.get('message', 0), held.get('fact', 0), held.get('wiki', 0), held.get('episode', 0), held['vectors']), "muted")
 		if not rows:
-			view.insert("end", "\nNo facts or wiki pages yet. Facts are noted after replies while the local model runs; a project's wiki is written once it has four facts.", "muted")
+			view.insert("end", lang.tr("\nNo facts or wiki pages yet. Facts are noted after replies while the local model runs; a project's wiki is written once it has four facts."), "muted")
 		project: str | None = None
 		for name, kind, role, text, trust, rowId in rows:
 			if name != project:
 				project = name
-				view.insert("end", (name or "About you, in every project") + "\n", "project")
+				view.insert("end", "{}\n".format((name or lang.tr("About you, in every project"))), "project")
 			if kind == "wiki":
 				title, _line, body = text.partition("\n")
 				view.insert("end", title + "\n", "title")
 				view.insert("end", body.strip() + "\n")
 			elif kind == "episode":
-				view.insert("end", "Chat: " + role + "\n", "title")
+				view.insert("end", lang.tr("Chat: {0}\n").format(role), "title")
 				view.insert("end", text + "\n")
 			else:
 				view.insert("end", "\u2022 " + text)
-				view.insert("end", "  saved" if role == "saved" else f"  learned, trust {trust:.0%}", "muted")
+				view.insert("end", (lang.tr("  saved") if role == "saved" else lang.tr("  learned, trust {0:.0%}").format(trust)), "muted")
 				# One tag per link, so the click knows its fact.
 				for word, action in (("edit", lambda event, rowId=rowId, text=text: self.editFact(rowId, text)), ("delete", lambda event, rowId=rowId, text=text: self.deleteFact(rowId, text))):
 					view.insert("end", "  ")
@@ -892,11 +927,11 @@ class SettingsPanel:
 		sha, events = _plugin_turn.userHooks()
 		file: Path = _plugin_turn.USER_ROOT / "hooks" / "hooks.json"
 		if not sha:
-			self.hooksNote.configure(text=f"No hooks: {file} is missing or not valid.", fg=MUTED)
+			self.hooksNote.configure(text=lang.tr("No hooks: {0} is missing or not valid.").format(file), fg=MUTED)
 		elif sha == self.settings.get("hooks_sha", ""):
-			self.hooksNote.configure(text="Running: " + (", ".join(events) or "the file has no hooks") + f". {file}", fg=TEXT)
+			self.hooksNote.configure(text=lang.tr("Running: {0}. {1}").format((", ".join(events) or lang.tr("the file has no hooks")), file), fg=TEXT)
 		else:
-			self.hooksNote.configure(text="Not running: the file changed since you trusted it, or was never trusted. It has hooks for " + (", ".join(events) or "nothing") + f". {file}", fg="#e0a070")
+			self.hooksNote.configure(text=lang.tr("Not running: the file changed since you trusted it, or was never trusted. It has hooks for {0}. {1}").format((", ".join(events) or lang.tr("nothing")), file), fg="#e0a070")
 
 	def openHooks(self) -> None:
 		"""Show the hooks folder, with an empty hooks file to start from when there is none."""
@@ -910,7 +945,7 @@ class SettingsPanel:
 			else:
 				subprocess.Popen(["xdg-open", str(folder)])
 		except OSError as error:
-			self.hooksNote.configure(text=f"Cannot open {folder}: {error}", fg="#e0a070")
+			self.hooksNote.configure(text=lang.tr("Cannot open {0}: {1}").format(folder, error), fg="#e0a070")
 			return
 		self.refreshHooks()
 
@@ -928,7 +963,7 @@ class SettingsPanel:
 		try:
 			recall.purge()
 		except sqlite3.Error as error:
-			self.memoryNote.configure(text=f"Cannot purge: {error}", fg="#e0a070")
+			self.memoryNote.configure(text=lang.tr("Cannot purge: {0}").format(error), fg="#e0a070")
 			return
 		# Chats may be told again what they were given before the purge.
 		self.recalled.clear()
@@ -957,7 +992,7 @@ class SettingsPanel:
 		self.refreshMemory()
 
 	def deleteFact(self, rowId: int, text: str) -> None:
-		if not self.prompt("Delete fact", f"Delete \"{text}\"? This cannot be undone.", "Delete"):
+		if not self.prompt("Delete fact", lang.tr("Delete \"{0}\"? This cannot be undone.").format(text), "Delete"):
 			return
 		recall.quietly(recall.deleteFact, rowId)
 		if self.memoryEditing == rowId:
@@ -1012,7 +1047,7 @@ class SettingsPanel:
 			if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9 _.-]{0,39}", name):
 				problem = "Give the server a short name of letters, digits, spaces, dots, dashes or underscores."
 			elif name != self.mcpEditing and name in servers:
-				problem = f"A server named {name} already exists. Use Edit to change it."
+				problem = lang.tr("A server named {0} already exists. Use Edit to change it.").format(name)
 			elif target.lower().startswith(("http://", "https://")):
 				host: str | None = urlsplit(target).hostname
 				if not host or (target.lower().startswith("http://") and host not in ("localhost", "127.0.0.1", "::1")):
@@ -1066,10 +1101,10 @@ class SettingsPanel:
 		def work() -> None:
 			try:
 				tools: list = json.loads(_mcp.request({"server": name}, threading.Event()))["tools"]
-				self.events.put(("mcp_test", (name, f"Works: {len(tools)} tool" + ("" if len(tools) == 1 else "s") + (". " + ", ".join(str(tool.get("name")) for tool in tools[:8]) + (" and more" if len(tools) > 8 else "") if tools else ""))))
+				self.events.put(("mcp_test", (name, lang.tr("Works. Tools: {0}. {1}").format(len(tools), ", ".join(str(tool.get("name")) for tool in tools[:8]) + (" " + lang.tr("and more") if len(tools) > 8 else "")))))
 			except Exception as error:
 				_logs.record("tools", "MCP server test failed", error)
-				self.events.put(("mcp_test", (name, "Failed: " + (str(error) or type(error).__name__)[:200])))
+				self.events.put(("mcp_test", (name, lang.tr("Failed: {0}").format((str(error) or type(error).__name__)[:200]))))
 
 		threading.Thread(target=work, daemon=True).start()
 
@@ -1093,25 +1128,25 @@ class SettingsPanel:
 	def refreshMediaNotes(self) -> None:
 		"""Under the Listen, Image and Video pickers: whether the choice is downloaded, and what Auto resolves to on this PC."""
 		voice.MODEL = self.listenModel.get()
-		self.embedNote.config(text=("Downloaded." if self.embedder.modelPath().is_file() else "Not downloaded yet.") + " Finds memories by meaning, on the CPU. A bigger model finds more and needs more RAM. Changing it embeds every memory again.")
-		self.listenNote.config(text=("Downloaded." if voice.installed() and voice.modelReady() else "Not downloaded yet. The mic button offers the download too.") + " Speech models run on the CPU; larger ones are more accurate and slower.")
+		self.embedNote.config(text=lang.tr("{0} Finds memories by meaning, on the CPU. A bigger model finds more and needs more RAM. Changing it embeds every memory again.").format((lang.tr("Downloaded.") if self.embedder.modelPath().is_file() else lang.tr("Not downloaded yet."))))
+		self.listenNote.config(text=lang.tr("{0} Speech models run on the CPU; larger ones are more accurate and slower.").format((lang.tr("Downloaded.") if voice.installed() and voice.modelReady() else lang.tr("Not downloaded yet. The mic button offers the download too."))))
 		for kind, note in self.mediaNote.items():
 			setting: str = self.mediaModel[kind].get()
 			label: str | None = mediagen.choose(kind, setting, SYSTEM)
 			if setting == mediagen.OFF:
-				text: str = f"The generate_{kind} tool is turned off."
+				text: str = lang.tr("The generate_{0} tool is turned off.").format(kind)
 			elif not SYSTEM:
 				text = "Checking the hardware..."
 			elif label is None:
-				text = f"{kind.capitalize()} generation needs an NVIDIA GPU."
+				text = lang.tr("{0} generation needs an NVIDIA GPU.").format(lang.tr(kind.capitalize()))
 			else:
-				text = f"Uses {label}. " + ("Downloaded." if mediagen.ready(kind, label) else f"Not downloaded yet; the first {kind} request offers the download.") + f" The local chat model is unloaded while a {kind} is made."
+				text = lang.tr("Uses {0}. {1} The local chat model is unloaded while a {2} is made.").format(label, (lang.tr("Downloaded.") if mediagen.ready(kind, label) else lang.tr("Not downloaded yet; the first {0} request offers the download.").format(kind)), kind)
 			note.config(text=text)
 
 	def downloadListen(self) -> None:
 		self.saveFromUi()
 		if voice.installed() and voice.modelReady():
-			self.showChatStatus(f"The {voice.MODEL} speech model is already downloaded.", transient=True)
+			self.showChatStatus(lang.tr("The {0} speech model is already downloaded.").format(voice.MODEL), transient=True)
 			return
 		self.setupVoice()
 		self.refreshMediaNotes()
@@ -1120,10 +1155,10 @@ class SettingsPanel:
 		self.saveFromUi()
 		label: str | None = mediagen.choose(kind, self.mediaModel[kind].get(), SYSTEM)
 		if label is None:
-			self.prompt(f"{kind.capitalize()} generation", f"Choose a {kind} model and make sure an NVIDIA GPU is present.")
+			self.prompt(f"{kind.capitalize()} generation", lang.tr("Choose a {0} model and make sure an NVIDIA GPU is present.").format(kind))
 			return
 		if mediagen.ready(kind, label):
-			self.showChatStatus(f"{label} is already downloaded.", transient=True)
+			self.showChatStatus(lang.tr("{0} is already downloaded.").format(label), transient=True)
 			return
 		self.setupMedia(kind, label, lambda completed: self.refreshMediaNotes())
 
@@ -1145,10 +1180,10 @@ class SettingsPanel:
 		self.progress["value"] = 1000 * fraction
 		self.chatProgress["value"] = 1000 * fraction
 		if fraction >= 1.0:
-			text: str = f"Downloaded {value[3]}"
+			text: str = lang.tr("Downloaded {0}").format(value[3])
 			self.chatProgress.pack_forget()
 		else:
-			text = f"Downloading {value[3]}: {done / 1e9:.2f} / {total / 1e9:.2f} GB ({100 * fraction:.0f}%), {speed / 1e6:.1f} MB/s, {((total - done) / speed if speed > 0 else 0) / 60:.0f} min left"
+			text = lang.tr("Downloading {0}: {1:.2f} / {2:.2f} GB ({3:.0f}%), {4:.1f} MB/s, {5:.0f} min left").format(value[3], done / 1e9, total / 1e9, 100 * fraction, speed / 1e6, ((total - done) / speed if speed > 0 else 0) / 60)
 			if not self.chatProgress.winfo_ismapped():
 				self.chatProgress.pack(fill="x", pady=(2, 0))
 		self.status.config(text=text)
@@ -1166,7 +1201,7 @@ class SettingsPanel:
 		if repo not in self.catalog:
 			self.prompt("Remove model", "Select a saved repository first.")
 			return
-		if self.prompt("Remove model", f"Remove {repo} from the list? Downloaded files and the active configuration stay in place.", "Remove"):
+		if self.prompt("Remove model", lang.tr("Remove {0} from the list? Downloaded files and the active configuration stay in place.").format(repo), "Remove"):
 			try:
 				self.updateCatalog({key: item for key, item in self.catalog.items() if key != repo})
 			except (OSError, ValueError) as error:
@@ -1222,7 +1257,7 @@ class SettingsPanel:
 			self.mmprojFile.set(projectors[0] if projectors else NO_MMPROJ)
 		for name in models:
 			self.write(f"{name}  {sum(files.get(p, 0) for p in splitParts(name)) / 1e9:.1f} GB")
-		self.write(f"{len(models)} model files, {len(projectors)} projectors")
+		self.write(lang.tr("{0} model files, {1} projectors").format(len(models), len(projectors)))
 
 	def saveFromUi(self) -> None:
 		try:
@@ -1286,6 +1321,7 @@ class SettingsPanel:
 			"system_prompt": self.systemPrompt.get(),
 			"auto_start": self.autoStart.get(),
 			"auto_update": self.autoUpdate.get(),
+			"language": self.languages.get(self.language.get(), "en"),
 			"sandbox_shell": self.sandboxShell.get(),
 			"memory": self.memoryOn.get(),
 			"embed_repo": embedRepo,

@@ -10,6 +10,7 @@ from tkinter import filedialog, ttk
 
 from tools import coding_tools
 
+from ui import lang
 from core.config import HERE, IMAGE_PATTERNS, IS_WINDOWS, LOCAL_MODEL, NO_MMPROJ, UI_FONT
 from core.models import isMmproj, modelChoices, parseRepo, repoDir, repoFiles, safeFiles, splitParts
 from ui.theme import EDGE, MONO_FONT, MUTED, PANEL, SHELL, TEXT, WORKSPACE
@@ -232,7 +233,7 @@ class Dialogs:
 		window.minsize(420, 240)
 		ttk.Label(window, text=name.replace("_", " ").capitalize(), font=(UI_FONT, 14, "bold")).pack(anchor="w", padx=18, pady=(16, 4))
 		model: str = self.chatModel.get()
-		disclosure: str = "Review this local action. Approval applies once." if model == LOCAL_MODEL else f"Allow once and share the result with {model}? Results can include file contents and command output."
+		disclosure: str = "Review this local action. Approval applies once." if model == LOCAL_MODEL else lang.tr("Allow once and share the result with {0}? Results can include file contents and command output.").format(model)
 		if name == "plugin_permission":
 			disclosure = "Review the plugin action. Shared permissions persist across updates and rollbacks."
 		ttk.Label(window, text=disclosure, wraplength=640, justify="left", foreground=MUTED).pack(anchor="w", padx=18, pady=(0, 10))
@@ -312,9 +313,9 @@ class Dialogs:
 			missing: list[str] = [name for name in names if not (folder / name).is_file()]
 			size: str = "Size unknown" if any(not files[name] for name in missing) else f"{sum(files[name] for name in missing) / 1e9:.2f} GB"
 			quant = re.search(r"(?i)(?:^|[-_.])(IQ[1-4][A-Z0-9_]*|Q[0-9][A-Z0-9_]*|A[0-9]+[EF][0-9]+|BF16|F16|F32)(?=[.-]|$)", model.get())
-			kind: str = quant.group(1).upper() if quant else "Quantization unknown"
+			kind: str = quant.group(1).upper() if quant else lang.tr("Quantization unknown")
 			weights: str = "unknown" if any(not files[name] for name in names) else f"{sum(files[name] for name in names) / 1073741824:.2f} GiB"
-			info.configure(text=kind + " | " + (f"{size} to download" if missing else "Already installed") + f"\nEstimated weight memory: {weights} across RAM and VRAM. Context and runtime need extra memory.\n{folder}")
+			info.configure(text=lang.tr("{0} | {1}\nEstimated weight memory: {2} across RAM and VRAM. Context and runtime need extra memory.\n{3}").format(kind, (lang.tr("{0} to download").format(size) if missing else lang.tr("Already installed")), weights, folder))
 			save.state(["!disabled"])
 			confirm.configure(text="Download" if missing else "Use model")
 			confirm.state(["!disabled"])

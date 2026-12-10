@@ -10,6 +10,7 @@ from tkinter import ttk
 
 from PIL import Image, ImageTk
 from tools.media._video import FLAGS, command, duration
+from ui import lang
 
 # ponytail: ffplay plays the sound beside the Tk frames, so long videos can drift apart by a few frames; seeking or pausing lines them up again.
 AUDIO: str = shutil.which("ffplay") or ""
@@ -17,7 +18,7 @@ AUDIO: str = shutil.which("ffplay") or ""
 class Player(tk.Toplevel):
 	def __init__(self, parent: tk.Widget, path: Path):
 		super().__init__(parent, bg="#111115")
-		self.title(path.name if AUDIO else path.name + " | Silent preview")
+		self.title(path.name if AUDIO else lang.tr("{0} | Silent preview").format(path.name))
 		self._path = path
 		self._label = tk.Label(self, bg="black", fg="white", text="Opening video...")
 		self._label.pack(fill="both", expand=True)
