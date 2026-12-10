@@ -11,7 +11,7 @@ Restart Daedalus after adding or changing a tool. Use the same interpreter as th
 - `agents` runs read-only investigations in parallel. Collect results with `wait_agent` before the reply ends. `tasks` manages commands and task lists, `schedule_task` sends a request later or on a repeat in a new chat while Daedalus is open, and `execute_code` runs a reviewed Python script that calls tools itself, so a long chain costs one model turn. `goals` manages Goal Mode.
 - `browser` uses a separate Playwright browser per chat. Run `python -m playwright install chromium` once. `web` handles web searches and page requests. `system` inspects processes, ports, logs and HTTP responses.
 - `desktop` controls Windows. [Blender](blender/README.md) uses normal chat permissions. Blender scripts require review even in Autonomous mode.
-- `media` reads images, PDFs and video, makes images and videos, joins videos, extracts frames and speaks text or saves it as a WAV file. `mcp` connects to external tool servers. `discovery` finds tools by name or description.
+- `media` reads images, PDFs and video, makes images and videos, joins videos, extracts frames and speaks text or saves it as a WAV file. `mcp` connects to external tool servers. `discovery` finds tools by name or description. `skills` lists, loads, saves and deletes procedures kept in `~/.daedalus/skills`; saving or deleting one requires approval.
 
 ## Git and Subversion
 

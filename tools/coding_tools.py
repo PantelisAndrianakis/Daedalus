@@ -144,7 +144,7 @@ def editsWorkspace(name: str, target: str, workspace: str) -> bool:
 		return False
 
 # Ask first runs these without a review: they only read local files and change nothing. Git and SVN readers stay out, a repository can configure filters that run programs.
-READ_ONLY: set[str] = {"list_directory", "read_file", "read_range", "grep", "glob_files", "search_files", "project_map", "file_outline", "read_symbol", "find_references", "find_definition", "find_callers", "tool_search"}
+READ_ONLY: set[str] = {"list_directory", "read_file", "read_range", "grep", "glob_files", "search_files", "project_map", "file_outline", "read_symbol", "find_references", "find_definition", "find_callers", "tool_search", "skills_list", "skill_view"}
 # The media tools are always loaded: found only by name in the catalog, models asked for "a video" went reading files instead.
 CORE: set[str] = {"read_file", "list_directory", "search_files", "create_file", "edit_file", "run_command", "run_sandboxed", "tool_search", "ask_user", "generate_image", "generate_video", "update_plan"}
 CATALOG: str = ""
@@ -443,6 +443,8 @@ def _execute(call: dict, approve: Callable[[str, str], bool], stop: threading.Ev
 		detail += f"\n\nMake a {args.get('seconds', 3)} second video" + (f", {args['width']}x{args['height']}" if "width" in args and "height" in args else "") + (f", starting from {args['image']}" if args.get("image") else "") + (f", to the sound of {args['sound']}" if args.get("sound") else "") + (f", redrawing {args.get('strength', 30)}% of {args['video']}" if args.get("video") else "") + (f" inside the box {args['region']}" if args.get("region") else "") + ", on this computer. This takes several minutes and the local chat model is unloaded meanwhile:\n" + args["prompt"]
 	elif name == "create_tool":
 		detail = f"Create the tool {args['name']}" + (" (replacing your earlier version)" if args.get("replace") else "") + f"\n\nSaved as tools/custom/{args['name']}.py, it runs inside Daedalus with your account permissions in this and every later chat until you delete that file.\n\n" + args["code"]
+	elif name == "skill_manage":
+		detail = f"Delete the skill {args['name']}" if args["action"] == "delete" else f"Save the skill {args['name']}" + (" (replacing the earlier one)" if args.get("replace") else "") + f"\n\nIts name and description are sent with every later request, and its instructions when a request matches.\n\n{args.get('description', '')}\n\n{args.get('instructions', '')}"
 	elif name == "execute_code":
 		detail = "Run this Python script inside Daedalus, with your account's permissions. Each tool it calls still asks as usual.\n\n" + args["code"]
 	elif name != "list_directory":

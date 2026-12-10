@@ -14,7 +14,7 @@ from tkinter import ttk
 
 from urllib.parse import urlsplit
 
-from tools import _logs, _mcp, coding_tools
+from tools import _skills, _logs, _mcp, coding_tools
 from core import mediagen, voice
 from core import server as localServer
 
@@ -109,6 +109,8 @@ class SettingsPanel:
 				self.refreshMemory()
 			if name == "Schedule":
 				self.refreshSchedules()
+			if name == "Skills":
+				self.refreshSkills()
 			canvas.itemconfigure(form, window=pages[name])
 			updateScroll()
 			canvas.yview_moveto(0)
@@ -125,7 +127,7 @@ class SettingsPanel:
 		for wheel in ("<MouseWheel>", "<Button-4>", "<Button-5>"):
 			root.bind(wheel, scrollSettings, add="+")
 
-		for title, icon in (("Local model", "◇"), ("Server", "▤"), ("Generation", "✦"), ("Providers", "◎"), ("MCP", "⇄"), ("Memory", "❖"), ("Schedule", "◷"), ("System", "⚙")):
+		for title, icon in (("Local model", "◇"), ("Server", "▤"), ("Generation", "✦"), ("Providers", "◎"), ("MCP", "⇄"), ("Memory", "❖"), ("Skills", "✎"), ("Schedule", "◷"), ("System", "⚙")):
 			link: ttk.Button = ttk.Button(nav, text=f"{icon}    {title}", width=17, style="Section.TButton", cursor="hand2", command=lambda name=title: selectPage(name))
 			link.pack(fill="x", pady=2)
 			links[title] = link
@@ -430,6 +432,28 @@ class SettingsPanel:
 		self.memoryNote: tk.Label = tk.Label(memory, text="Click edit beside a fact to change its wording.", bg=WORKSPACE, fg=MUTED, font=(UI_FONT, 9), wraplength=410, justify="left")
 		self.memoryNote.grid(row=9, column=0, columnspan=3, sticky="w")
 
+		skills: tk.Frame = pages["Skills"]
+		section(skills, 0, "Saved skills")
+		tk.Label(skills, text="A skill is a procedure written once and followed in later chats, for a job that comes up again: how to cut a release, how you want reviews done. The names and descriptions are sent with every request and the model loads the one that fits. It can also save a skill itself after a job that worked, with your approval. Each is a SKILL.md file in " + str(_skills.ROOT) + ", the format plugin skills use.", bg=WORKSPACE, fg=MUTED, font=(UI_FONT, 9), wraplength=410, justify="left").grid(row=1, column=0, columnspan=3, sticky="w")
+		self.skillView: tk.Text = tk.Text(skills, height=10, wrap="word", bg=PANEL, fg=TEXT, font=(UI_FONT, 10), relief="flat", bd=0, padx=12, pady=10, highlightthickness=0, cursor="arrow", state="disabled")
+		self.skillView.grid(row=2, column=0, columnspan=3, sticky="ew", pady=(8, 0))
+		self.skillView.tag_configure("muted", foreground=MUTED)
+		self.skillView.tag_configure("title", font=(UI_FONT, 10, "bold"))
+		self.skillView.tag_configure("link", foreground="#aecaff")
+		self.skillView.tag_bind("link", "<Enter>", lambda event: self.skillView.configure(cursor="hand2"))
+		self.skillView.tag_bind("link", "<Leave>", lambda event: self.skillView.configure(cursor="arrow"))
+		section(skills, 3, "Write or change a skill")
+		self.skillName: tk.StringVar = tk.StringVar()
+		self.skillDescription: tk.StringVar = tk.StringVar()
+		field(skills, 4, "Name", self.skillName)
+		field(skills, 5, "When to use it", self.skillDescription)
+		tk.Label(skills, text="Instructions", bg=WORKSPACE, fg="#c8c8d0", anchor="w").grid(row=6, column=0, sticky="nw", padx=(0, 18), pady=5)
+		self.skillBody: tk.Text = tk.Text(skills, height=14, wrap="word", bg=PANEL, fg=TEXT, insertbackground=TEXT, font=(MONO_FONT, 10), relief="flat", bd=0, padx=10, pady=8, highlightthickness=0, undo=True)
+		self.skillBody.grid(row=6, column=1, columnspan=2, sticky="ew", pady=5)
+		ttk.Button(skills, text="Save skill", style="Apply.TButton", cursor="hand2", command=self.saveSkill).grid(row=7, column=2, sticky="e", pady=8)
+		self.skillNote: tk.Label = tk.Label(skills, text="Click edit beside a skill to load it here. Saving under an existing name replaces that skill.", bg=WORKSPACE, fg=MUTED, font=(UI_FONT, 9), wraplength=410, justify="left")
+		self.skillNote.grid(row=8, column=0, columnspan=3, sticky="w")
+
 		schedule: tk.Frame = pages["Schedule"]
 		section(schedule, 0, "Scheduled tasks")
 		tk.Label(schedule, text="A scheduled task is a request that sends itself, each run in a new chat of its project. It runs while Daedalus is open, once the window is idle and the message box is empty; a run missed while it was closed is made up once at the next start. The model can also schedule tasks when asked, with your approval.", bg=WORKSPACE, fg=MUTED, font=(UI_FONT, 9), wraplength=410, justify="left").grid(row=1, column=0, columnspan=3, sticky="w")
@@ -596,6 +620,58 @@ class SettingsPanel:
 			box["values"] = mediagen.choices(kind)
 		self.refreshMediaNotes()
 		return True
+
+	def refreshSkills(self) -> None:
+		"""List the saved skills, each with its edit and delete links."""
+		view: tk.Text = self.skillView
+		view.configure(state="normal")
+		view.delete("1.0", "end")
+		found: list[tuple[str, str]] = _skills.catalog()
+		if not found:
+			view.insert("end", "No skills yet. Write one below, or ask in a chat: \"save how we did this as a skill\".", "muted")
+		for name, description in found:
+			view.insert("end", name, "title")
+			# One tag per link, so the click knows its skill.
+			for word, action in (("edit", self.editSkill), ("delete", self.deleteSkill)):
+				view.insert("end", "  ")
+				view.insert("end", word, ("link", f"{word}:{name}"))
+				view.tag_bind(f"{word}:{name}", "<Button-1>", lambda event, name=name, action=action: action(name))
+			view.insert("end", "\n" + description + "\n\n", "muted")
+		view.configure(state="disabled")
+
+	def editSkill(self, name: str) -> None:
+		try:
+			description, body = _skills.read(name)
+		except ValueError as error:
+			self.skillNote.configure(text=str(error), fg="#e0a070")
+			return
+		self.skillName.set(name)
+		self.skillDescription.set(description)
+		self.skillBody.replace("1.0", "end", body)
+		self.skillNote.configure(text=f"Change {name}, then Save skill.", fg=MUTED)
+
+	def saveSkill(self) -> None:
+		name: str = self.skillName.get().strip()
+		try:
+			# Saving from this page is the user's own choice, so an existing name is replaced.
+			_skills.save(name, self.skillDescription.get(), self.skillBody.get("1.0", "end"), True)
+		except (ValueError, OSError) as error:
+			self.skillNote.configure(text=str(error), fg="#e0a070")
+			return
+		self.skillName.set("")
+		self.skillDescription.set("")
+		self.skillBody.delete("1.0", "end")
+		self.skillNote.configure(text=f"Saved {name}. New chats see it from their next request.", fg=MUTED)
+		self.refreshSkills()
+
+	def deleteSkill(self, name: str) -> None:
+		if not self.prompt("Delete skill", f"Delete the skill {name} and every file in its folder? This cannot be undone.", "Delete"):
+			return
+		try:
+			_skills.delete(name)
+		except (ValueError, OSError) as error:
+			self.skillNote.configure(text=str(error), fg="#e0a070")
+		self.refreshSkills()
 
 	def testVoice(self) -> None:
 		try:
