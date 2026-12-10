@@ -1206,7 +1206,13 @@ class ChatGeneration:
 					self.events.put(("suggestion", (reply, suggestionOf(answer))))
 				except (OSError, ValueError, KeyError, IndexError, TypeError, AttributeError, http.client.HTTPException) as error:
 					_logs.record("daedalus", "No suggestion from the model", error)
+					# None gives the reply back to the fixed hints.
+					self.events.put(("suggestion", (reply, None)))
 
+			# Empty while the model writes, so the box does not show a fixed hint first and then change it.
+			reply["suggestion"] = ""
+			if conversation is self.current:
+				self.suggestReply()
 			threading.Thread(target=suggest, daemon=True).start()
 		if not value[3] and not self.stopEvent.is_set() and self.settings.get("memory") and not self.memoryBusy and reply["content"] and self.proc and self.proc.poll() is None:
 			self.memoryBusy = True
