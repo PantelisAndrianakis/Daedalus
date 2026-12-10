@@ -21,6 +21,7 @@ from chat.attachments import attachmentPreview
 from chat.conversations import chatTitle
 from chat.memory import apiMessages, chatTokens
 from chat.providers import cliModels
+from core.embedder import EMBED_MODELS
 from core.config import IS_WINDOWS, LOCAL_MODEL, SETTINGS_PATH, UI_FONT, loadSettings, writeJson
 from core import mediagen, voice
 from core.server import serverReady
@@ -175,12 +176,13 @@ class Composer:
 		def finish(completed: bool) -> None:
 			if completed:
 				self.embedder.start()
+				self.refreshMediaNotes()
 			elif not began:
 				# Turned down, not failed: do not ask again at every launch.
 				self.settings["embed_declined"] = True
 				writeJson(Path(SETTINGS_PATH), {**loadSettings(), "embed_declined": True})
 
-		self.downloadWindow("Memory", "Long-term memory finds earlier chats by meaning with a small model that runs offline on this computer's CPU, in about 1 GB of RAM. It needs a one-time download of Qwen3-Embedding 0.6B (640 MB). Without it memory still works by matching words.", work, "Memory search by meaning is ready.", finish)
+		self.downloadWindow("Memory", "Long-term memory finds earlier chats by meaning with a small model that runs offline on this computer's CPU, about 1 GB of RAM for the smallest. It needs a one-time download of " + next((f"{name} ({size})" for name, (repo, file, size) in EMBED_MODELS.items() if file == self.settings["embed_file"]), self.settings["embed_file"]) + ". Without it memory still works by matching words.", work, "Memory search by meaning is ready.", finish)
 
 	def setupMedia(self, kind: str, label: str, finish: Callable[[bool], None] | None = None) -> None:
 		"""One-time download of stable-diffusion.cpp and the image or video model label."""

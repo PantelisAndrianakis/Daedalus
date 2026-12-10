@@ -22,6 +22,7 @@ from chat import recall
 from chat.providers import cliModels
 from core.config import CLI_INSTALL, CLI_LOGIN, CLI_SHAPES, DEFAULTS, HERE, IS_WINDOWS, KV_TYPES, LOCAL_MODEL, LOCAL_PROVIDER, MEDIA_MODELS, MODEL_REPOS, NO_MMPROJ, PRESETS, UI_FONT, saveSettings, writeJson
 from core.models import ensureModel, isMmproj, missingModel, modelChoices, parseRepo, repoFiles, safeFiles, splitParts
+from core.embedder import EMBED_MODELS
 from core.server import setPort
 from core.system import SYSTEM, describeSystem, detectSystem, recommendPreset
 from ui.theme import MONO_FONT, MUTED, PANEL, SHELL, TEXT, WORKSPACE, roundedPanel
@@ -147,6 +148,8 @@ class SettingsPanel:
 		self.loadVision: tk.BooleanVar = tk.BooleanVar(value=self.settings["load_vision"])
 		self.listenModel: tk.StringVar = tk.StringVar(value=self.settings["listen_model"] if self.settings["listen_model"] in voice.LISTEN_MODELS else DEFAULTS["listen_model"])
 		# Image and video generation pickers, keyed by mediagen kind.
+		# The name from EMBED_MODELS, or the file name of a model set by hand in settings.json.
+		self.embedModel: tk.StringVar = tk.StringVar(value=next((name for name, (repo, file, size) in EMBED_MODELS.items() if file == self.settings["embed_file"]), self.settings["embed_file"]))
 		self.mediaModel: dict[str, tk.StringVar] = {}
 		for kind in mediagen.AUTO:
 			self.mediaModel[kind] = tk.StringVar(value=self.settings[kind + "_model"] if self.settings[kind + "_model"] in mediagen.choices(kind) else mediagen.AUTO[kind])
@@ -247,6 +250,14 @@ class SettingsPanel:
 		ttk.Button(local, text="Download", style="Action.TButton", command=self.downloadListen).grid(row=16, column=2, padx=(8, 0), sticky="ew")
 		self.listenNote: tk.Label = tk.Label(local, bg=WORKSPACE, fg=MUTED, font=(UI_FONT, 9), wraplength=410, justify="left")
 		self.listenNote.grid(row=17, column=1, columnspan=2, sticky="w")
+		section(local, 24, "Memory")
+		embedBox: ttk.Combobox = field(local, 25, "Embedding model", self.embedModel, [f"{name}  ({size})" for name, (repo, file, size) in EMBED_MODELS.items()], True)
+		embedBox.grid_configure(columnspan=1)
+		# The list shows sizes; the variable keeps only the name. Saved at once, so the embedding server switches now.
+		embedBox.bind("<<ComboboxSelected>>", lambda event: self.embedModel.set(self.embedModel.get().split("  (")[0]) or self.saveFromUi() or self.refreshMediaNotes())
+		ttk.Button(local, text="Download", style="Action.TButton", command=self.setupMemory).grid(row=25, column=2, padx=(8, 0), sticky="ew")
+		self.embedNote: tk.Label = tk.Label(local, bg=WORKSPACE, fg=MUTED, font=(UI_FONT, 9), wraplength=410, justify="left")
+		self.embedNote.grid(row=26, column=1, columnspan=2, sticky="w")
 		self.mediaNote: dict[str, tk.Label] = {}
 		for row, kind in ((18, "image"), (21, "video")):
 			section(local, row, f"{kind.capitalize()} generation")
@@ -614,6 +625,7 @@ class SettingsPanel:
 	def refreshMediaNotes(self) -> None:
 		"""Under the Listen, Image and Video pickers: whether the choice is downloaded, and what Auto resolves to on this PC."""
 		voice.MODEL = self.listenModel.get()
+		self.embedNote.config(text=("Downloaded." if self.embedder.modelPath().is_file() else "Not downloaded yet.") + " Finds memories by meaning, on the CPU. A bigger model finds more and needs more RAM. Changing it embeds every memory again.")
 		self.listenNote.config(text=("Downloaded." if voice.installed() and voice.modelReady() else "Not downloaded yet. The mic button offers the download too.") + " Speech models run on the CPU; larger ones are more accurate and slower.")
 		for kind, note in self.mediaNote.items():
 			setting: str = self.mediaModel[kind].get()
@@ -767,6 +779,8 @@ class SettingsPanel:
 			state = "zoomed"
 
 		memoryWas: bool = self.settings["memory"]
+		embedWas: str = self.settings["embed_file"]
+		embedRepo, embedFile, _embedSize = EMBED_MODELS.get(self.embedModel.get(), (self.settings["embed_repo"], embedWas, ""))
 		self.settings = {
 			"window_state": state,
 			"remember_chat": remember,
@@ -798,9 +812,9 @@ class SettingsPanel:
 			"auto_update": self.autoUpdate.get(),
 			"sandbox_shell": self.sandboxShell.get(),
 			"memory": self.memoryOn.get(),
-			"embed_repo": self.settings["embed_repo"],
-			"embed_file": self.settings["embed_file"],
-			"embed_declined": self.settings["embed_declined"] and memoryWas and self.memoryOn.get(),
+			"embed_repo": embedRepo,
+			"embed_file": embedFile,
+			"embed_declined": self.settings["embed_declined"] and memoryWas and self.memoryOn.get() and embedFile == embedWas,
 			"show_thinking": self.showThinking.get(),
 			"chat_model": self.chatModel.get(),
 			"cli_models": {tool: variable.get().strip() for tool, variable in self.cliModelVars.items()},
@@ -816,7 +830,9 @@ class SettingsPanel:
 			self.settings[role + "_alignment"] = value
 			self.view.tag_configure(role, justify=ALIGNMENTS[value])
 		saveSettings(self.settings)
-		if self.settings["memory"] and not memoryWas:
+		if self.settings["memory"] and (not memoryWas or embedFile != embedWas):
+			# Another model: the server is started again with it, and offers the download when it is missing.
+			self.embedder.stop()
 			self.startMemory()
 		elif memoryWas and not self.settings["memory"]:
 			self.embedder.stop()

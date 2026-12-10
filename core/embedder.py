@@ -22,6 +22,13 @@ from core.server import findServer, freePort
 # Qwen3 embedding models want the search text introduced like this; stored text goes in as it is.
 QUERY_PREFIX: str = "Instruct: Given a request, retrieve passages from earlier conversations and notes that help answer it\nQuery: "
 
+# Offered in Settings, Local model: name to repo, file and download size. Any other embedding GGUF works through embed_repo and embed_file in settings.json.
+EMBED_MODELS: dict[str, tuple[str, str, str]] = {
+	"Qwen3-Embedding 0.6B": ("MobiusDevelopment/Qwen3-Embedding-0.6B-Q8_0", "Qwen3-Embedding-0.6B-Q8_0.gguf", "640 MB"),
+	"Qwen3-Embedding 4B": ("MobiusDevelopment/Qwen3-Embedding-4B-Q4_K_M", "Qwen3-Embedding-4B-Q4_K_M.gguf", "2.5 GB"),
+	"Qwen3-Embedding 8B": ("MobiusDevelopment/Qwen3-Embedding-8B-Q4_K_M", "Qwen3-Embedding-8B-Q4_K_M.gguf", "4.7 GB"),
+}
+
 class _Progress:
 	"""Stands in for the event queue the downloader writes to: byte counts go to the download window, log lines to the log."""
 	def __init__(self, events: EventQueue, progress: Callable[[int, int], None]) -> None:
@@ -45,7 +52,8 @@ class Embedder:
 		atexit.register(self.stop)
 
 	def start(self) -> None:
-		if self.thread and self.thread.is_alive():
+		# A thread that was told to stop is on its way out and does not count.
+		if self.thread and self.thread.is_alive() and not self.stopping.is_set():
 			return
 		self.stopping = threading.Event()
 		self.thread = threading.Thread(target=self.run, args=(self.stopping,), daemon=True)
