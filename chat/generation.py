@@ -1271,7 +1271,7 @@ class ChatGeneration:
 		self.refreshList()
 		if conversation is self.current:
 			self.renderConversation()
-		self.showChatStatus(reply.get("stats", "") or "Done")
+		self.showChatStatus(lang.stats(reply.get("stats", "")) or "Done")
 		# Send now picked one queued line; otherwise everything queued goes next unless the reply failed or was stopped.
 		if chosen and conversation is self.current:
 			self.sendText(chosen)

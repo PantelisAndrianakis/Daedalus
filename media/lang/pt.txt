@@ -735,3 +735,7 @@ A newer version of Daedalus is available ({0}). Install it now?\n\nFiles of Daed
 {0} event={0} evento
 {0} events={0} eventos
 {0} / {1} s={0} / {1} s
+{0} tok/s, {1} tokens, {2} s={0} tok/s, {1} tokens, {2} s
+stopped=interrompido
+redirected=redirecionado
+error: {0}=erro: {0}

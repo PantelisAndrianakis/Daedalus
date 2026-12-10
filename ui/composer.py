@@ -1026,7 +1026,7 @@ class Composer:
 				self.renderCapture(url, message.get("videos", {}).get(str(index), ""), message.get("files", {}).get(str(index), ""))
 				previousCapture = url
 		if message.get("stats") and (not grouped or message["stats"].lower().startswith(("error", "stopped"))):
-			self.view.insert("end", message["stats"] + "\n", ("stats",))
+			self.view.insert("end", lang.stats(message["stats"]) + "\n", ("stats",))
 		if not live:
 			self.replyActions(message)
 
@@ -1281,7 +1281,7 @@ class Composer:
 					text = message["reasoning"].strip() + "\n" + text
 				stats: str = message.get("stats", "")
 				if stats and not stats.lower().startswith(("error", "stopped")):
-					text = text.rstrip() + "\n" + stats
+					text = text.rstrip() + "\n" + lang.stats(stats)
 				tags: tuple = ("thinking", details) if text.strip() else ("thinking", details, "waitingActivity")
 				self.view.insert(tag + ".last", "{}\n".format((text.rstrip() or lang.tr("Waiting for activity..."))), tags)
 			self.activityHeader(index, not expanded)

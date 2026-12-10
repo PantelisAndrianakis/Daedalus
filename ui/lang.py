@@ -83,6 +83,20 @@ def tr(text: str) -> str:
 	core: str = text.strip()
 	return text.replace(core, TABLE[core], 1) if core in TABLE else text
 
+def stats(text: str) -> str:
+	"""The line under a reply in the chosen language. It is stored in English, because the usage count and the chat view read it back; only what is shown is translated."""
+	speed: re.Match | None = re.fullmatch(r"([\d.]+) tok/s, (\d+) tokens, ([\d.]+) s", text)
+	if speed:
+		return tr("{0} tok/s, {1} tokens, {2} s").format(*speed.groups())
+	if text in ("stopped", "redirected"):
+		return tr(text)
+	if text.startswith("error: "):
+		return tr("error: {0}").format(text[7:])
+	timed: re.Match | None = re.fullmatch(r"(.*), ([\d.]+) s", text)
+	if timed:
+		return timed[1] + ", " + tr("{0} s").format(timed[2])
+	return text
+
 def load(code: str) -> None:
 	"""Fill the table with one language; English, or a file that cannot be read, leaves it empty."""
 	TABLE.clear()

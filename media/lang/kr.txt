@@ -735,3 +735,7 @@ A newer version of Daedalus is available ({0}). Install it now?\n\nFiles of Daed
 {0} event=이벤트 {0}개
 {0} events=이벤트 {0}개
 {0} / {1} s={0} / {1}초
+{0} tok/s, {1} tokens, {2} s={0} tok/s, {1} 토큰, {2}초
+stopped=중지됨
+redirected=방향 전환됨
+error: {0}=오류: {0}
