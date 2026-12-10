@@ -11,7 +11,7 @@ import tkinter as tk
 import webbrowser
 from collections.abc import Callable
 from pathlib import Path
-from tkinter import ttk
+from tkinter import font, ttk
 
 from urllib.parse import urlsplit
 
@@ -149,8 +149,13 @@ class SettingsPanel:
 		for wheel in ("<MouseWheel>", "<Button-4>", "<Button-5>"):
 			root.bind(wheel, scrollSettings, add="+")
 
+		navFont: font.Font = font.Font(root=root, font=(UI_FONT, 10))
+		hair: int = max(1, navFont.measure("\u200a"))
 		for title, icon in (("Local model", "◇"), ("Server", "▤"), ("Generation", "✦"), ("Providers", "◎"), ("MCP", "⇄"), ("Memory", "❖"), ("Skills", "✎"), ("Schedule", "◷"), ("Gateway", "✉"), ("System", "⚙")):
-			link: ttk.Button = ttk.Button(nav, text=f"{icon}    {title}", width=17, style="Section.TButton", cursor="hand2", command=lambda name=title: selectPage(name))
+			# The icons come from different fonts and differ in width, so each is centred in the same room with hair spaces and the titles start in one line.
+			room: int = max(0, 22 - navFont.measure(icon))
+			before: int = round(room / 2 / hair)
+			link: ttk.Button = ttk.Button(nav, text="\u200a" * before + icon + "\u200a" * (round(room / hair) - before) + "  " + title, width=17, style="Section.TButton", cursor="hand2", command=lambda name=title: selectPage(name))
 			link.pack(fill="x", pady=2)
 			links[title] = link
 			page: tk.Frame = tk.Frame(canvas, bg=WORKSPACE, padx=24, pady=16)
