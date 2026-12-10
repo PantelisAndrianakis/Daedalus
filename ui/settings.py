@@ -139,7 +139,12 @@ class SettingsPanel:
 			pages[title] = page
 
 		def section(parent: tk.Frame, row: int, title: str) -> None:
-			tk.Label(parent, text=title, bg=WORKSPACE, fg="#aebbd3", font=(UI_FONT, 10, "bold")).grid(row=row, column=0, columnspan=3, sticky="w", pady=(18, 8))
+			# Every section after a page's first starts under a thin line, so a long page reads as groups.
+			block: tk.Frame = tk.Frame(parent, bg=WORKSPACE)
+			block.grid(row=row, column=0, columnspan=3, sticky="ew", pady=(18 if row else 8, 8))
+			if row:
+				tk.Frame(block, bg="#202024", height=1).pack(fill="x", pady=(0, 16))
+			tk.Label(block, text=title, bg=WORKSPACE, fg="#aebbd3", font=(UI_FONT, 10, "bold")).pack(anchor="w")
 
 		def field(parent: tk.Frame, row: int, title: str, variable: tk.Variable, choices: list | tuple | None = None, readonly: bool = False) -> ttk.Entry:
 			tk.Label(parent, text=title, bg=WORKSPACE, fg="#c8c8d0", anchor="w", justify="left", wraplength=162).grid(row=row, column=0, sticky="w", padx=(0, 18), pady=5)
