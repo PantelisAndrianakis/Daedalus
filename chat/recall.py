@@ -27,6 +27,8 @@ embedQuery: Callable[[str], numpy.ndarray | None] | None = None
 
 # Saved facts one project may hold; they are sent with every request in that project.
 FACT_LIMIT: int = 20
+# Learned facts about the user that go out with every request, the most trusted first.
+PROFILE_LIMIT: int = 12
 # Characters per indexed piece of a message, and pieces kept per message.
 PIECE: int = 900
 MAX_PIECES: int = 8
@@ -175,10 +177,12 @@ def checkFact(fact: str) -> str:
 		raise ValueError("Facts cannot hold secrets, links, email addresses, long tokens or code blocks.")
 	return fact
 
-def remember(project: str, chatId: str, fact: str, forget: bool) -> str:
-	"""Save or remove one fact the model was asked to keep. Saved facts never fade and go out with every request in their project."""
+def remember(project: str, chatId: str, fact: str, forget: bool, everywhere: bool = False) -> str:
+	"""Save or remove one fact the model was asked to keep. Saved facts never fade and go out with every request in their project; everywhere keeps it about the user, for every project."""
 	global _matrix
 	fact = checkFact(fact)
+	if everywhere:
+		project = ""
 	with LOCK:
 		db: sqlite3.Connection = connect()
 		# Any chat's copy counts, so the same fact is never stored twice and any chat can forget it.
@@ -193,7 +197,7 @@ def remember(project: str, chatId: str, fact: str, forget: bool) -> str:
 		if existing is not None and existing[1] == "saved":
 			return "Already remembered."
 		if db.execute("SELECT count(*) FROM memories WHERE kind = 'fact' AND role = 'saved' AND project = ?", (project,)).fetchone()[0] >= FACT_LIMIT:
-			raise ValueError(f"This project already holds {FACT_LIMIT} facts. Forget an outdated one first.")
+			raise ValueError(f"{'The user profile' if not project else 'This project'} already holds {FACT_LIMIT} facts. Forget an outdated one first.")
 		if existing is not None:
 			# A fact learned earlier that the model now saves on purpose is promoted.
 			db.execute("UPDATE memories SET role = 'saved', trust = 1, chat = ? WHERE id = ?", (chatId, existing[0]))
@@ -202,7 +206,7 @@ def remember(project: str, chatId: str, fact: str, forget: bool) -> str:
 			db.execute("INSERT INTO memories(kind, project, chat, position, role, text, created, used) VALUES ('fact', ?, ?, 0, 'saved', ?, ?, ?)", (project, chatId, fact, now, now))
 		db.commit()
 	PENDING.set()
-	return "Remembered for this project: " + fact
+	return ("Remembered for this project: " if project else "Remembered about the user, for every project: ") + fact
 
 def learn(project: str, chatId: str, facts: list) -> int:
 	"""Store facts taken from a finished exchange. They start half trusted; being found again raises that, time lowers it."""
@@ -213,6 +217,11 @@ def learn(project: str, chatId: str, facts: list) -> int:
 		for fact in facts[:3]:
 			if not isinstance(fact, str):
 				continue
+			# "User: " marks a fact about the person, which holds in every project.
+			home: str = project
+			if fact[:5].casefold() == "user:":
+				home = ""
+				fact = fact[5:]
 			try:
 				fact = checkFact(fact)
 			except ValueError:
@@ -222,7 +231,7 @@ def learn(project: str, chatId: str, facts: list) -> int:
 				# Said again: more likely true.
 				db.execute("UPDATE memories SET trust = min(1, trust + 0.1), used = ? WHERE id = ?", (now, existing[0]))
 				continue
-			db.execute("INSERT INTO memories(kind, project, chat, position, role, text, created, used, trust) VALUES ('fact', ?, ?, 0, 'learned', ?, ?, ?, 0.5)", (project, chatId, fact, now, now))
+			db.execute("INSERT INTO memories(kind, project, chat, position, role, text, created, used, trust) VALUES ('fact', ?, ?, 0, 'learned', ?, ?, ?, 0.5)", (home, chatId, fact, now, now))
 			added += 1
 		db.commit()
 	if added:
@@ -375,8 +384,10 @@ def notes(chatId: str, project: str, request: str, titles: dict[str, str], seen:
 	"""Lines to send with a request: the project's saved facts, then what was found for this request. seen holds what this chat was already given."""
 	with LOCK:
 		pinned: list[tuple] = connect().execute("SELECT id, text FROM memories WHERE kind = 'fact' AND role = 'saved' AND project IN (?, '') ORDER BY id", (project,)).fetchall()
-	lines: list[str] = [text for _rowId, text in pinned]
-	found: list[dict] = find(request, chatId, seen | {rowId for rowId, _text in pinned})
+		# What was learned about the user is no project's: it goes out everywhere, marked as learned.
+		profile: list[tuple] = connect().execute("SELECT id, text FROM memories WHERE kind = 'fact' AND role = 'learned' AND project = '' AND trust >= 0.5 ORDER BY trust DESC, used DESC LIMIT ?", (PROFILE_LIMIT,)).fetchall()
+	lines: list[str] = [text for _rowId, text in pinned] + ["About the user, learned: " + text for _rowId, text in profile]
+	found: list[dict] = find(request, chatId, seen | {rowId for rowId, _text in pinned + profile})
 	for item in found:
 		seen.add(item["id"])
 		if item["kind"] == "fact":
@@ -498,7 +509,9 @@ if __name__ == "__main__":
 	assert learn("Alpha", "a", ["The user prefers tabs for indentation.", "x", "see https://example.com/secret"]) == 1
 	seen: set[int] = set()
 	assert notes("b", "Alpha", "why does the sandbox crash at startup", {"a": "Crash"}, seen)[0].startswith("Build with") and len(seen) == 1 and len(notes("b", "Alpha", "why does the sandbox crash at startup", {}, seen)) == 1
+	assert learn("Alpha", "a", ["User: The user wants short answers with a table."]) == 1 and "About the user, learned: The user wants short answers with a table." in notes("z", "Other project", "anything at all here", {}, set())
+	assert remember("Alpha", "a", "The user works on Windows 11.", False, True).startswith("Remembered about the user") and "The user works on Windows 11." in notes("z", "Other project", "anything at all here", {}, set())
 	deleteChat("a")
-	assert not find("sandbox crashes startup", "b") and counts()["fact"] == 2
+	assert not find("sandbox crashes startup", "b") and counts()["fact"] == 4
 	close()
 	print("recall ok")

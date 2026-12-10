@@ -869,7 +869,7 @@ class SettingsPanel:
 		for name, kind, role, text, trust, rowId in rows:
 			if name != project:
 				project = name
-				view.insert("end", (name or "General") + "\n", "project")
+				view.insert("end", (name or "About you, in every project") + "\n", "project")
 			if kind == "wiki":
 				title, _line, body = text.partition("\n")
 				view.insert("end", title + "\n", "title")
