@@ -29,7 +29,7 @@ from ui.composer import Composer
 from ui.dialogs import Dialogs
 from ui.settings import SettingsPanel
 from ui.sidebar import Sidebar
-from ui.theme import EDGE, MUTED, PANEL, SHELL, TEXT, Theme
+from ui.theme import EDGE, MUTED, PANEL, SHELL, TEXT, Theme, roundedPanel
 
 class Launcher(Theme, Dialogs, Sidebar, Composer, SettingsPanel, ConversationStore, ProjectMemory, AttachmentControls, ProviderControls, ChatGeneration, ServerControls):
 	def __init__(self, root: tk.Tk) -> None:
@@ -315,10 +315,16 @@ class Launcher(Theme, Dialogs, Sidebar, Composer, SettingsPanel, ConversationSto
 		if self.desktop and self.desktop.revoked.is_set():
 			self.settings["desktop_full"] = False
 		self.closing = True
-		bye: tk.Toplevel = tk.Toplevel(self.root, bg=PANEL, highlightbackground=EDGE, highlightthickness=1)
+		backdrop: str = "#ff00ff" if IS_WINDOWS else SHELL
+		bye: tk.Toplevel = tk.Toplevel(self.root, bg=backdrop, padx=1, pady=1)
 		bye.withdraw()
 		bye.overrideredirect(True)
 		bye.transient(self.root)
+		if IS_WINDOWS:
+			bye.attributes("-transparentcolor", backdrop)
+		surface: tk.Canvas = tk.Canvas(bye, bg=backdrop, highlightthickness=0, bd=0)
+		surface.place(x=0, y=0, relwidth=1, relheight=1)
+		surface.bind("<Configure>", lambda event: (surface.delete("outline"), roundedPanel(surface, 0, 0, event.width - 1, event.height - 1, 14, PANEL, EDGE)))
 		tk.Label(bye, text="Bye!", font=(UI_FONT, 18, "bold"), bg=PANEL, fg=TEXT).pack(pady=(20, 4))
 		tk.Label(bye, text="Closing Daedalus...", font=(UI_FONT, 10), bg=PANEL, fg=MUTED).pack(padx=52, pady=(0, 20))
 		bye.update_idletasks()
