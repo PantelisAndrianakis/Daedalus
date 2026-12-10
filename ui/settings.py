@@ -124,6 +124,27 @@ class SettingsPanel:
 				return "break"
 			return None
 
+		# The sections of each page by their first row, each with the outline drawn behind it.
+		cards: dict[tk.Frame, dict[int, tk.Canvas | None]] = {}
+
+		def drawCards(page: tk.Frame) -> None:
+			"""Each section sits in a rounded outline, from its title down to the row before the next title. The outlines are placed behind the rows the pages already have, so no row moved."""
+			rows: list[int] = sorted(cards.get(page, {}))
+			for index, row in enumerate(rows):
+				last: int = (rows[index + 1] if index + 1 < len(rows) else page.grid_size()[1]) - 1
+				top: int = page.grid_bbox(0, row)[1] + (22 if row else 0)
+				bottom: int = sum(page.grid_bbox(0, last)[1::2]) + 10
+				width: int = page.winfo_width() - 20
+				card: tk.Canvas | None = cards[page][row]
+				if card is None:
+					card = cards[page][row] = tk.Canvas(page, bg=WORKSPACE, highlightthickness=0)
+					# Behind the rows; Canvas.lower moves drawn items, not the widget.
+					card.tk.call("lower", card)
+				# place counts from inside the page's padding (24 across, 16 down); the rows' positions count from its edge.
+				card.place(x=-14, y=top - 16, width=width, height=bottom - top)
+				card.delete("all")
+				roundedPanel(card, 1, 1, width - 1, bottom - top - 1, 10, WORKSPACE, "#26262c")
+
 		canvas.bind("<Configure>", updateScroll)
 		for wheel in ("<MouseWheel>", "<Button-4>", "<Button-5>"):
 			root.bind(wheel, scrollSettings, add="+")
@@ -132,19 +153,17 @@ class SettingsPanel:
 			link: ttk.Button = ttk.Button(nav, text=f"{icon}    {title}", width=17, style="Section.TButton", cursor="hand2", command=lambda name=title: selectPage(name))
 			link.pack(fill="x", pady=2)
 			links[title] = link
-			page: tk.Frame = tk.Frame(canvas, bg=WORKSPACE, padx=24, pady=6)
+			page: tk.Frame = tk.Frame(canvas, bg=WORKSPACE, padx=24, pady=16)
 			page.columnconfigure(1, weight=1)
 			page.bind("<Configure>", updateScroll)
+			page.bind("<Configure>", lambda event, page=page: drawCards(page), add="+")
 			page.bind("<Configure>", lambda event, page=page: fitNotes(page), add="+")
 			pages[title] = page
 
 		def section(parent: tk.Frame, row: int, title: str) -> None:
-			# Every section after a page's first starts under a thin line, so a long page reads as groups.
-			block: tk.Frame = tk.Frame(parent, bg=WORKSPACE)
-			block.grid(row=row, column=0, columnspan=3, sticky="ew", pady=(18 if row else 8, 8))
-			if row:
-				tk.Frame(block, bg="#202024", height=1).pack(fill="x", pady=(0, 16))
-			tk.Label(block, text=title, bg=WORKSPACE, fg="#aebbd3", font=(UI_FONT, 10, "bold")).pack(anchor="w")
+			# The room above a title holds the gap between two cards and the top edge of its own.
+			tk.Label(parent, text=title, bg=WORKSPACE, fg="#aebbd3", font=(UI_FONT, 10, "bold")).grid(row=row, column=0, columnspan=3, sticky="w", pady=(34 if row else 12, 8))
+			cards.setdefault(parent, {})[row] = None
 
 		def field(parent: tk.Frame, row: int, title: str, variable: tk.Variable, choices: list | tuple | None = None, readonly: bool = False) -> ttk.Entry:
 			tk.Label(parent, text=title, bg=WORKSPACE, fg="#c8c8d0", anchor="w", justify="left", wraplength=162).grid(row=row, column=0, sticky="w", padx=(0, 18), pady=5)
