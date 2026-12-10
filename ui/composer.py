@@ -5,6 +5,7 @@ import http.client
 import math
 import random
 import re
+import sqlite3
 import subprocess
 import threading
 import time
@@ -18,6 +19,7 @@ from tkinter import font, ttk
 from PIL import Image, ImageDraw, ImageTk
 from tools import _desktop, _logs, _plugin_turn
 
+from chat import recall
 from chat.attachments import attachmentPreview
 from chat.conversations import chatTitle
 from chat.memory import apiMessages, chatTokens
@@ -1619,6 +1621,11 @@ class Composer:
 			return
 		if self.current["messages"][-1]["role"] == "assistant":
 			self.current["messages"].pop()
+			# A reply thrown away teaches too: what it was built on is trusted less.
+			try:
+				recall.doubt(self.current["id"])
+			except sqlite3.Error as error:
+				_logs.failure("daedalus", "Memory could not note the rejected reply", error)
 		if self.current["messages"]:
 			self.generate()
 

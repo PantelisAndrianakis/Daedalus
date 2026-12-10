@@ -29,6 +29,12 @@ embedQuery: Callable[[str], numpy.ndarray | None] | None = None
 FACT_LIMIT: int = 20
 # Learned facts about the user that go out with every request, the most trusted first.
 PROFILE_LIMIT: int = 12
+# A learned fact this trusted is a rule: it goes out with every request of its project. Corrections start there.
+RULE_TRUST: float = 0.85
+RULE_LIMIT: int = 8
+# Per chat: the learned facts its latest request was given, and the facts learned from its latest reply. A reply the user throws away counts against both.
+GIVEN: dict[str, list[int]] = {}
+LEARNED: dict[str, list[int]] = {}
 # Characters per indexed piece of a message, and pieces kept per message.
 PIECE: int = 900
 MAX_PIECES: int = 8
@@ -212,6 +218,7 @@ def learn(project: str, chatId: str, facts: list) -> int:
 	"""Store facts taken from a finished exchange. They start half trusted; being found again raises that, time lowers it."""
 	added: int = 0
 	now: float = time.time()
+	LEARNED[chatId] = []
 	with LOCK:
 		db: sqlite3.Connection = connect()
 		for fact in facts[:3]:
@@ -222,6 +229,11 @@ def learn(project: str, chatId: str, facts: list) -> int:
 			if fact[:5].casefold() == "user:":
 				home = ""
 				fact = fact[5:]
+			# "Rule: " marks a correction the user made: believed from the start.
+			trust: float = 0.5
+			if fact.lstrip()[:5].casefold() == "rule:":
+				trust = 0.9
+				fact = fact.lstrip()[5:]
 			try:
 				fact = checkFact(fact)
 			except ValueError:
@@ -229,14 +241,30 @@ def learn(project: str, chatId: str, facts: list) -> int:
 			existing: tuple | None = db.execute("SELECT id FROM memories WHERE kind = 'fact' AND lower(text) = lower(?)", (fact,)).fetchone()
 			if existing is not None:
 				# Said again: more likely true.
-				db.execute("UPDATE memories SET trust = min(1, trust + 0.1), used = ? WHERE id = ?", (now, existing[0]))
+				db.execute("UPDATE memories SET trust = min(1, max(trust, ?) + 0.1), used = ? WHERE id = ?", (trust - 0.1, now, existing[0]))
 				continue
-			db.execute("INSERT INTO memories(kind, project, chat, position, role, text, created, used, trust) VALUES ('fact', ?, ?, 0, 'learned', ?, ?, ?, 0.5)", (home, chatId, fact, now, now))
+			LEARNED[chatId].append(db.execute("INSERT INTO memories(kind, project, chat, position, role, text, created, used, trust) VALUES ('fact', ?, ?, 0, 'learned', ?, ?, ?, ?)", (home, chatId, fact, now, now, trust)).lastrowid)
 			added += 1
 		db.commit()
 	if added:
 		PENDING.set()
 	return added
+
+def doubt(chatId: str) -> int:
+	"""The user threw the chat's latest reply away. What was learned from that reply is dropped, and the learned facts it was given lose some trust. Rules are left alone: they are the user's own corrections, and the reply being bad does not make them wrong. Returns how many facts changed."""
+	global _matrix
+	taught: list[int] = LEARNED.pop(chatId, [])
+	given: list[int] = GIVEN.pop(chatId, [])
+	with LOCK:
+		db: sqlite3.Connection = connect()
+		changed: int = 0
+		for rowId in taught:
+			changed += db.execute("DELETE FROM memories WHERE id = ? AND kind = 'fact' AND role = 'learned' AND trust < ?", (rowId, RULE_TRUST)).rowcount
+		for rowId in given:
+			changed += db.execute("UPDATE memories SET trust = max(0, trust - 0.15) WHERE id = ? AND kind = 'fact' AND role = 'learned' AND trust < ?", (rowId, RULE_TRUST)).rowcount
+		db.commit()
+		_matrix = None
+	return changed
 
 def importLegacy(root: Path) -> None:
 	"""Take the facts and preferences of the memory.json files the old memory system left, then delete each file. Its chat notes are dropped: the chats themselves are indexed."""
@@ -264,14 +292,14 @@ def importLegacy(root: Path) -> None:
 	PENDING.set()
 
 def maintain() -> None:
-	"""Once a week: learned facts nobody found for a month lose trust, and the ones that sank are removed."""
+	"""Once a week: learned facts nobody found for a month lose trust, and the ones that sank are removed. Rules do not fade: they go out with every request without being searched for, and hold until the user removes them or a newer fact replaces them."""
 	global _matrix
 	now: float = time.time()
 	if now - float(meta("maintained") or 0) < WEEK:
 		return
 	with LOCK:
 		db: sqlite3.Connection = connect()
-		db.execute("UPDATE memories SET trust = trust * 0.8 WHERE kind = 'fact' AND role = 'learned' AND used < ?", (now - 30 * 86400,))
+		db.execute("UPDATE memories SET trust = trust * 0.8 WHERE kind = 'fact' AND role = 'learned' AND trust < ? AND used < ?", (RULE_TRUST, now - 30 * 86400))
 		db.execute("DELETE FROM memories WHERE kind = 'fact' AND role = 'learned' AND trust < 0.15")
 		db.commit()
 		_matrix = None
@@ -386,8 +414,10 @@ def notes(chatId: str, project: str, request: str, titles: dict[str, str], seen:
 		pinned: list[tuple] = connect().execute("SELECT id, text FROM memories WHERE kind = 'fact' AND role = 'saved' AND project IN (?, '') ORDER BY id", (project,)).fetchall()
 		# What was learned about the user is no project's: it goes out everywhere, marked as learned.
 		profile: list[tuple] = connect().execute("SELECT id, text FROM memories WHERE kind = 'fact' AND role = 'learned' AND project = '' AND trust >= 0.5 ORDER BY trust DESC, used DESC LIMIT ?", (PROFILE_LIMIT,)).fetchall()
-	lines: list[str] = [text for _rowId, text in pinned] + ["About the user, learned: " + text for _rowId, text in profile]
-	found: list[dict] = find(request, chatId, seen | {rowId for rowId, _text in pinned + profile})
+		rules: list[tuple] = connect().execute("SELECT id, text FROM memories WHERE kind = 'fact' AND role = 'learned' AND project = ? AND project != '' AND trust >= ? ORDER BY trust DESC, used DESC LIMIT ?", (project, RULE_TRUST, RULE_LIMIT)).fetchall()
+	lines: list[str] = [text for _rowId, text in pinned] + ["About the user, learned: " + text for _rowId, text in profile] + ["Rule of this project, learned from the user: " + text for _rowId, text in rules]
+	found: list[dict] = find(request, chatId, seen | {rowId for rowId, _text in pinned + profile + rules})
+	GIVEN[chatId] = [rowId for rowId, _text in profile + rules] + [item["id"] for item in found if item["kind"] == "fact" and item["role"] == "learned"]
 	for item in found:
 		seen.add(item["id"])
 		if item["kind"] == "fact":
@@ -511,7 +541,13 @@ if __name__ == "__main__":
 	assert notes("b", "Alpha", "why does the sandbox crash at startup", {"a": "Crash"}, seen)[0].startswith("Build with") and len(seen) == 1 and len(notes("b", "Alpha", "why does the sandbox crash at startup", {}, seen)) == 1
 	assert learn("Alpha", "a", ["User: The user wants short answers with a table."]) == 1 and "About the user, learned: The user wants short answers with a table." in notes("z", "Other project", "anything at all here", {}, set())
 	assert remember("Alpha", "a", "The user works on Windows 11.", False, True).startswith("Remembered about the user") and "The user works on Windows 11." in notes("z", "Other project", "anything at all here", {}, set())
+	assert learn("Alpha", "c", ["Rule: Never run the launcher from a test, import the window module."]) == 1 and any(line.startswith("Rule of this project") for line in notes("c", "Alpha", "anything at all here", {}, set())) and not any(line.startswith("Rule of this project") for line in notes("c", "Other project", "anything at all here", {}, set()))
+	notes("c", "Alpha", "anything at all here", {}, set())
+	# The reply is thrown away: the profile fact it was given drops below the line that sends it everywhere. The rule is the user's correction and stays.
+	assert doubt("c") == 1 and [line.split(",")[0] for line in notes("c", "Alpha", "anything at all here", {}, set()) if line.startswith(("Rule of this project", "About the user"))] == ["Rule of this project"] and doubt("c") == 0
+	# A plain fact learned from a reply goes with that reply.
+	assert learn("Alpha", "c", ["The staging server listens on port 9000."]) == 1 and doubt("c") == 1
 	deleteChat("a")
-	assert not find("sandbox crashes startup", "b") and counts()["fact"] == 4
+	assert not find("sandbox crashes startup", "b") and counts()["fact"] == 5
 	close()
 	print("recall ok")
