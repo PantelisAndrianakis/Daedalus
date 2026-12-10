@@ -136,7 +136,8 @@ class Dialogs:
 			items.configure(yscrollcommand=scroll.set)
 		items.pack(padx=1, pady=1)
 		for label in labels:
-			items.insert("end", "  " + label + "    ")
+			# Entries are chosen by position, so showing them in the chosen language changes nothing for the caller.
+			items.insert("end", "  " + lang.tr(label) + "    ")
 
 		items.selection_set(selected)
 		items.activate(selected)

@@ -16,6 +16,7 @@ from PIL import Image, ImageOps, ImageTk
 
 from core.config import HERE, IMAGE_PATTERNS, UI_FONT
 from ui.theme import EDGE, SHELL, TEXT, WORKSPACE
+from ui import lang
 
 def imageDataUrl(path: str) -> str:
 	with open(path, "rb") as f:
@@ -154,7 +155,7 @@ class AttachmentControls:
 					subprocess.run(command, input=png.getvalue(), check=True)
 				self.showChatStatus("Image copied.", transient=True)
 		except Exception as error:
-			self.showChatStatus(f"Image action failed: {error}", transient=True)
+			self.showChatStatus(lang.tr("Image action failed: {0}").format(error), transient=True)
 		return "break"
 
 	def openImage(self, url: str) -> None:
@@ -165,7 +166,7 @@ class AttachmentControls:
 
 		width: int = photo.width()
 		height: int = photo.height()
-		window: tk.Toplevel = self.dialog(f"Image   {width} x {height}   (100%)")
+		window: tk.Toplevel = self.dialog(lang.tr("Image   {0} x {1}   (100%)").format(width, height))
 		canvas: tk.Canvas = tk.Canvas(window, bg=WORKSPACE, highlightthickness=0, width=min(width, self.root.winfo_width() - 64), height=min(height, self.root.winfo_height() - 120), scrollregion=(0, 0, width, height), cursor="fleur")
 		canvas.photo = photo
 		canvas.create_image(0, 0, anchor="nw", image=photo)
@@ -213,7 +214,7 @@ class AttachmentControls:
 	def visionReady(self) -> bool:
 		if self.settings["load_vision"] and self.settings["mmproj_file"]:
 			return True
-		self.showChatStatus("Vision is off. Turn on \"Load vision\" in Settings and restart the server to send images.")
+		self.showChatStatus("Vision is off. Turn on \"Load vision for image attachments\" in Settings and restart the server to send images.")
 		return False
 
 	def addImages(self, urls: list[str]) -> None:

@@ -185,7 +185,7 @@ class SettingsPanel:
 			if choices is None:
 				widget = ttk.Entry(parent, textvariable=variable, style="Settings.TEntry", width=8)
 			else:
-				widget = ttk.Combobox(parent, textvariable=variable, style="Settings.TCombobox", values=choices, state="readonly" if readonly else "normal", width=8)
+				widget = lang.Choices(parent, textvariable=variable, style="Settings.TCombobox", values=choices, state="readonly" if readonly else "normal", width=8)
 				for wheel in ("<MouseWheel>", "<Button-4>", "<Button-5>"):
 					widget.bind(wheel, scrollSettings)
 

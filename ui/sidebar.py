@@ -381,7 +381,7 @@ class Sidebar:
 		parents: dict[str, str] = {}
 		for name in [*self.projects, ""]:
 			row: str = "group:" + name
-			self.chatList.insert("", "end", iid=row, text=name or "Ungrouped", open=row not in closed, tags=("folder",))
+			self.chatList.insert("", "end", iid=row, text=name or lang.tr("Ungrouped"), open=row not in closed, tags=("folder",))
 			for member in self.projects.get(name, []):
 				parents[member] = row
 

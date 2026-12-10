@@ -2,6 +2,7 @@
 import os
 import re
 import tkinter as tk
+from tkinter import ttk
 
 from core.config import HERE
 
@@ -13,6 +14,44 @@ PLACES: re.Pattern = re.compile(r"\{\{|\}\}|\{[^{}]*\}")
 
 class Raw(str):
 	"""Text a widget shows as it is: content such as a table cell of a reply, never interface text."""
+
+class Choices(ttk.Combobox):
+	"""A drop-down whose choices show in the chosen language while its variable keeps the English, which is what the code compares and saves. A choice without a translation, such as a model name, shows as it is."""
+
+	def __init__(self, master: tk.Misc, textvariable: tk.Variable, values: list | tuple = (), **options) -> None:
+		self.real: tk.Variable = textvariable
+		self.english: list[str] = [str(value) for value in values]
+		# What the box shows; the two variables follow each other.
+		self.shown: tk.StringVar = tk.StringVar(master)
+		super().__init__(master, textvariable=self.shown, **options)
+		self.real.trace_add("write", lambda *change: self.retranslate())
+		self.shown.trace_add("write", self.picked)
+		self.retranslate()
+
+	def picked(self, *change: str) -> None:
+		text: str = self.shown.get()
+		english: str = next((value for value in self.english if tr(value) == text), text)
+		if str(self.real.get()) != english:
+			self.real.set(english)
+
+	def retranslate(self) -> None:
+		try:
+			super().configure(values=[tr(value) for value in self.english])
+			text: str = tr(str(self.real.get()))
+			if self.shown.get() != text:
+				self.shown.set(text)
+		except tk.TclError:
+			# The box is gone and its variable lives on.
+			pass
+
+	def configure(self, cnf: dict | None = None, **options):
+		merged: dict = {**(cnf or {}), **options}
+		if "values" in merged:
+			self.english = [str(value) for value in merged["values"]]
+			merged["values"] = [tr(value) for value in self.english]
+		return super().configure(**merged) if merged else super().configure()
+
+	config = configure
 
 def read(code: str) -> dict[str, str]:
 	"""The lines of one language file as key -> text; '#' lines are comments and \\n stands for a line break."""
@@ -86,6 +125,8 @@ def switch(code: str, root: tk.Misc) -> None:
 	while waiting:
 		widget: tk.Misc = waiting.pop()
 		waiting.extend(widget.winfo_children())
+		if isinstance(widget, Choices):
+			widget.retranslate()
 		text: str | None = getattr(widget, "langText", None)
 		if text is not None:
 			try:

@@ -6,6 +6,7 @@ import tkinter as tk
 from tkinter import ttk
 from typing import TYPE_CHECKING
 
+from ui import lang
 from . import _desktop, _plugins as plugins
 
 if TYPE_CHECKING:
@@ -30,7 +31,8 @@ def show(app: "Launcher") -> None:
 	table.grid(row=3, column=0, columnspan=2, sticky="nsew")
 	listing: ttk.Treeview = ttk.Treeview(table, columns=("name", "version", "state"), show="headings", height=4, selectmode="browse")
 	for key, title, width in (("name", "Installed plugins", 310), ("version", "Version", 160), ("state", "Status", 120)):
-		listing.heading(key, text=title, anchor="w")
+		# Table headings and cells do not pass the translation hook.
+		listing.heading(key, text=lang.tr(title), anchor="w")
 		listing.column(key, width=width)
 
 	scroll: ttk.Scrollbar = ttk.Scrollbar(table, command=listing.yview)
@@ -74,9 +76,9 @@ def show(app: "Launcher") -> None:
 
 	def display(event: tk.Event | None = None) -> None:
 		item: dict = selected()
-		description: str = "Enter a repository URL to review a plugin before installing it."
+		description: str = lang.tr("Enter a repository URL to review a plugin before installing it.")
 		if item:
-			description = f"{item['description']}\n{item['url']}\nRevision  {item['sha']}\nComponents  {', '.join(item['components']) or 'None'}\nGranted  {', '.join(item['permissions']) or 'None'}"
+			description = lang.tr("{0}\n{1}\nRevision  {2}\nComponents  {3}\nGranted  {4}").format(item['description'], item['url'], item['sha'], ', '.join(item['components']) or lang.tr("None"), ', '.join(item['permissions']) or lang.tr("None"))
 
 		details.configure(state="normal")
 		details.delete("1.0", "end")
@@ -96,11 +98,11 @@ def show(app: "Launcher") -> None:
 			try:
 				manager.hookOptions(plugin)
 			except (OSError, ValueError, KeyError, TypeError):
-				status.configure(text="Could not read hook options for " + plugin["name"])
+				status.configure(text=lang.tr("Could not read hook options for {0}").format(plugin["name"]))
 		listing.delete(*listing.get_children())
 		index: int = 0
 		for row, item in enumerate(items):
-			listing.insert("", "end", iid=str(row), values=(item["name"], item["version"], "Enabled" if item["enabled"] else "Disabled"))
+			listing.insert("", "end", iid=str(row), values=(item["name"], item["version"], lang.tr("Enabled" if item["enabled"] else "Disabled")))
 			if item["name"] == name:
 				index = row
 
@@ -111,7 +113,7 @@ def show(app: "Launcher") -> None:
 		display()
 
 	def approve(action: str, message: str) -> bool:
-		result: str | None = app.prompt(action + " plugin", message, action)
+		result: str | None = app.prompt(lang.tr(action + " plugin"), message, action)
 		if not window.winfo_exists():
 			return False
 
@@ -125,17 +127,17 @@ def show(app: "Launcher") -> None:
 
 		name: str = item["name"]
 		key: str = permission.get()
-		message: str = f"{action} {name}?\n{item['sha']}"
+		message: str = lang.tr("{0} {1}?").format(lang.tr(action), name) + f"\n{item['sha']}"
 		if action == "Roll back":
-			message += "\nRestore the previous revision and its hooks and tools. Shared permissions keep your current choices."
+			message += lang.tr("\nRestore the previous revision and its hooks and tools. Shared permissions keep your current choices.")
 		elif action == "Grant":
 			message += f"\n\n{key}\n"
 			if key.startswith("always:"):
-				message += "This skill can add instructions to every chat sent to the selected provider."
+				message += lang.tr("This skill can add instructions to every chat sent to the selected provider.")
 			else:
-				message += "This allows plugin code to run with your account's access to files and the network."
+				message += lang.tr("This allows plugin code to run with your account's access to files and the network.")
 		elif action == "Enable":
-			message += "\nPlugin instructions can be sent to the selected provider. Granted tools and hooks can run code."
+			message += lang.tr("\nPlugin instructions can be sent to the selected provider. Granted tools and hooks can run code.")
 		elif action == "Revoke":
 			message += "\n" + key
 
@@ -202,7 +204,7 @@ def show(app: "Launcher") -> None:
 				return
 
 			if result is None:
-				status.configure(text=f"{item['name']} is up to date.")
+				status.configure(text=lang.tr("{0} is up to date.").format(item['name']))
 				return
 
 			if item and item["name"] != result["name"]:
@@ -215,7 +217,7 @@ def show(app: "Launcher") -> None:
 					action = "Update"
 					break
 
-			message: str = f"{result['name']}  {result['version']}\n{result['url']}\nRevision  {result['sha']}\n\nInstructions can be sent to the selected provider. Hooks and tools are enabled by default and can run code with your account access.\n\n{', '.join(result['components'])[:240]}"
+			message: str = lang.tr("{0}  {1}\n{2}\nRevision  {3}\n\nInstructions can be sent to the selected provider. Hooks and tools are enabled by default and can run code with your account access.\n\n{4}").format(result['name'], result['version'], result['url'], result['sha'], ', '.join(result['components'])[:240])
 			status.configure(text="")
 			if not approve(action, message):
 				return
@@ -223,7 +225,7 @@ def show(app: "Launcher") -> None:
 			try:
 				manager.install(result)
 				refresh(result["name"])
-				status.configure(text=f"Installed {result['name']} at {result['sha'][:12]}.")
+				status.configure(text=lang.tr("Installed {0} at {1}.").format(result['name'], result['sha'][:12]))
 			except Exception as error:
 				status.configure(text=str(error))
 
