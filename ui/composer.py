@@ -161,6 +161,27 @@ class Composer:
 
 		self.downloadWindow("Voice input", f"Voice input runs offline on this computer. It needs a one-time download of {needs}.", work, "Voice input is ready. Click the mic to record.")
 
+	def setupMemory(self) -> None:
+		"""One-time download of the model that finds memories by meaning."""
+		if self.downloadBusy or self.embedder.modelPath().is_file() or not self.settings["memory"]:
+			return
+		began: list[bool] = []
+
+		def work(status: Callable[[str], None], progress: Callable[[int, int], None]) -> None:
+			began.append(True)
+			status("Downloading the memory model...")
+			self.embedder.download(progress)
+
+		def finish(completed: bool) -> None:
+			if completed:
+				self.embedder.start()
+			elif not began:
+				# Turned down, not failed: do not ask again at every launch.
+				self.settings["embed_declined"] = True
+				writeJson(Path(SETTINGS_PATH), {**loadSettings(), "embed_declined": True})
+
+		self.downloadWindow("Memory", "Long-term memory finds earlier chats by meaning with a small model that runs offline on this computer's CPU, in about 1 GB of RAM. It needs a one-time download of Qwen3-Embedding 0.6B (640 MB). Without it memory still works by matching words.", work, "Memory search by meaning is ready.", finish)
+
 	def setupMedia(self, kind: str, label: str, finish: Callable[[bool], None] | None = None) -> None:
 		"""One-time download of stable-diffusion.cpp and the image or video model label."""
 		def work(status: Callable[[str], None], progress: Callable[[int, int], None]) -> None:

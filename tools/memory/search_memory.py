@@ -2,58 +2,16 @@ import threading
 from pathlib import Path
 
 NAME: str = "search_memory"
-DESCRIPTION: str = "Search saved user preferences, chat summaries and messages. Results are shared with the active provider."
+DESCRIPTION: str = "Search long-term memory: saved and learned facts, wiki pages and the messages of every earlier chat, by words and by meaning. Results are shared with the active provider."
 PARAMETERS: dict = {
-	"query": ("string", "Literal text to search"),
+	"query": ("string", "What to look for, as words or a question"),
 	"project": ("string?", "Restrict to a project name or Ungrouped"),
 	"limit": ("integer?", "Up to 20, default 6"),
 }
 
 def run(path: Path | None, args: dict, stop: threading.Event, snapshots: dict[Path, bytes]) -> str:
-	import json
-	from ..coding_tools import Cancelled
-
-	root: Path = args["_services"]["memory"]
-	query: str = args["query"].strip().casefold()
+	query: str = args["query"].strip()
 	limit: int = args.get("limit", 6)
 	if not query or limit < 1:
 		raise ValueError("Provide a nonempty query and a limit of 1 or more.")
-	project: str = args.get("project", "").casefold()
-	hits: list[str] = []
-	files: list[Path] = [] if project else [root / "memory.json"]
-	for folder in root.iterdir():
-		if folder.is_dir() and folder.resolve() == folder and (not project or folder.name.casefold() == project):
-			files.extend(folder.glob("*.json"))
-
-	for file in files:
-		if stop.is_set():
-			raise Cancelled("Stopped.")
-		if not file.is_file() or file.resolve() != file:
-			continue
-		try:
-			data: dict = json.loads(file.read_text(encoding="utf-8"))
-		except (OSError, ValueError):
-			continue
-		if not isinstance(data, dict):
-			continue
-		texts: list[str] = []
-		if file.name == "memory.json":
-			texts.extend(data.values())
-		else:
-			texts.append((data.get("summary") or {}).get("text", ""))
-			for message in reversed(data.get("messages", [])):
-				texts.append(message.get("content", ""))
-
-		for text in texts:
-			if not isinstance(text, str):
-				continue
-			index: int = text.casefold().find(query)
-			if index < 0:
-				continue
-			excerpt: str = " ".join(text[max(index - 110, 0):index + 210].split())
-			if args["_services"]["private"].search(excerpt):
-				continue
-			hits.append(f"{file.relative_to(root)} | {excerpt}")
-			if len(hits) == limit:
-				return "\n".join(hits)
-	return "\n".join(hits) or "No matching excerpts."
+	return args["_services"]["memory"](query, args.get("project", ""), min(limit, 20))

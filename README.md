@@ -77,4 +77,6 @@ With the local model, **Context** beside the Goal button shows how full the mode
 
 ## Local data
 
-Chats, attachments and project memory live in `projects/` (each chat's images sit in a folder named after it, ending in `.images`), settings in `settings.json`, indexes and edit snapshots in `~/.daedalus/` and logs, kept for seven days, in `logs/`. Keep personal data out of public copies.
+Chats, attachments and long-term memory (`memory.db`) live in `projects/` (each chat's images sit in a folder named after it, ending in `.images`), settings in `settings.json`, indexes and edit snapshots in `~/.daedalus/` and logs, kept for seven days, in `logs/`. Keep personal data out of public copies.
+
+Long-term memory is on by default (Settings, Generation, Memory). Every chat is indexed in `projects/memory.db`. With each request Daedalus sends the project's saved facts and whatever earlier chats, learned facts and wiki pages match it, found by words and by meaning; with a cloud provider selected that text goes to the provider. After each reply the local model notes up to three lasting facts and, as they add up, writes a short wiki per project. Learned facts gain trust when they are found again and fade when they are not. Meaning search uses Qwen3-Embedding 0.6B (640 MB, downloaded once), run by a second llama.cpp server on the CPU in about 1 GB of RAM; without it recall works by words alone.

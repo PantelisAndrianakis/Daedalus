@@ -1,0 +1,461 @@
+"""Long-term memory: every chat, saved fact and wiki page in one SQLite file, found again by words and by meaning."""
+import hashlib
+import json
+import math
+import re
+import sqlite3
+import threading
+import time
+from datetime import datetime
+from pathlib import Path
+from typing import Callable
+
+import numpy
+
+from tools import _logs
+
+from chat.memory import PRIVATE_RE
+from core.config import CONV_DIR
+
+# Beside the chats. The chat loader skips files that are not .json, so it never reads this one.
+DB_PATH: Path = Path(CONV_DIR, "memory.db")
+LOCK: threading.RLock = threading.RLock()
+# Set whenever a row waits for its vector, so the embedder wakes up.
+PENDING: threading.Event = threading.Event()
+# Turns one search text into a unit vector, or None while the embedding server is not running. Set by the embedder.
+embedQuery: Callable[[str], numpy.ndarray | None] | None = None
+
+# Saved facts one project may hold; they are sent with every request in that project.
+FACT_LIMIT: int = 20
+# Characters per indexed piece of a message, and pieces kept per message.
+PIECE: int = 900
+MAX_PIECES: int = 8
+# A vector hit must be at least this similar to the request to be recalled. Measured with Qwen3-Embedding 0.6B: related text scored 0.56 to 0.76, unrelated at most 0.54.
+MIN_COSINE: float = 0.55
+# Two learned facts this similar are one fact.
+SAME_FACT: float = 0.9
+# Age in days at which an unused memory counts half.
+HALF_LIFE: float = 90.0
+WEEK: float = 7 * 86400.0
+# New facts a project needs before its wiki is written again.
+WIKI_EVERY: int = 4
+STOP_WORDS: set[str] = set("the and for that this with from what have make would could your more want about there should please into then than them they will just like some when where which while been being does also only very much many such here each other were was are not but can you our out how why who its has had did use using need add get got let too any all one two new now yes".split())
+
+SCHEMA: str = """
+CREATE TABLE IF NOT EXISTS memories(id INTEGER PRIMARY KEY, kind TEXT NOT NULL, project TEXT NOT NULL, chat TEXT NOT NULL, position INTEGER NOT NULL, role TEXT NOT NULL, text TEXT NOT NULL, created REAL NOT NULL, used REAL NOT NULL, uses INTEGER NOT NULL DEFAULT 0, trust REAL NOT NULL DEFAULT 1, vector BLOB);
+CREATE INDEX IF NOT EXISTS memories_chat ON memories(chat, position);
+CREATE VIRTUAL TABLE IF NOT EXISTS words USING fts5(text, content='memories', content_rowid='id', tokenize='porter unicode61 remove_diacritics 2');
+CREATE TRIGGER IF NOT EXISTS memories_added AFTER INSERT ON memories BEGIN INSERT INTO words(rowid, text) VALUES (new.id, new.text); END;
+CREATE TRIGGER IF NOT EXISTS memories_removed AFTER DELETE ON memories BEGIN INSERT INTO words(words, rowid, text) VALUES ('delete', old.id, old.text); END;
+CREATE TABLE IF NOT EXISTS chats(chat TEXT PRIMARY KEY, indexed INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS meta(name TEXT PRIMARY KEY, value TEXT NOT NULL);
+"""
+# kind is "message" (role user or assistant, position its index in the chat), "fact" (role saved or learned) or "wiki" (role is the page title).
+# vector is the float16 embedding, NULL while it waits for the embedder and empty when the text could not be embedded.
+
+_db: sqlite3.Connection | None = None
+# Every stored vector as one matrix, rebuilt after any change.
+_matrix: tuple[numpy.ndarray, numpy.ndarray] | None = None
+
+def connect() -> sqlite3.Connection:
+	global _db
+	with LOCK:
+		if _db is None:
+			_db = sqlite3.connect(DB_PATH, check_same_thread=False)
+			_db.executescript(SCHEMA)
+		return _db
+
+def close() -> None:
+	global _db, _matrix
+	with LOCK:
+		if _db is not None:
+			_db.close()
+		_db = None
+		_matrix = None
+
+def quietly(function: Callable, *arguments: object) -> None:
+	"""Run a store update for the UI. A broken index is logged and never stops saving, moving or deleting a chat."""
+	try:
+		function(*arguments)
+	except sqlite3.Error as error:
+		_logs.failure("daedalus", "Memory index failed", error)
+
+def meta(name: str, value: str | None = None) -> str:
+	with LOCK:
+		db: sqlite3.Connection = connect()
+		if value is not None:
+			db.execute("INSERT OR REPLACE INTO meta VALUES (?, ?)", (name, value))
+			db.commit()
+			return value
+		row: tuple | None = db.execute("SELECT value FROM meta WHERE name = ?", (name,)).fetchone()
+		return row[0] if row else ""
+
+def pieces(text: str) -> list[str]:
+	"""Cut a message into pieces small enough to embed and to quote. Paragraphs that look private are left out."""
+	result: list[str] = []
+	current: str = ""
+	for paragraph in re.split(r"\n\s*\n", text[:PIECE * MAX_PIECES * 2]):
+		paragraph = paragraph.strip()
+		if not paragraph or PRIVATE_RE.search(paragraph):
+			continue
+		while paragraph:
+			if current and len(current) + len(paragraph) + 2 > PIECE:
+				result.append(current)
+				current = ""
+			current = (current + "\n\n" if current else "") + paragraph[:PIECE]
+			paragraph = paragraph[PIECE:]
+	if current:
+		result.append(current)
+	# Short lines such as "ok" or "thanks" carry nothing worth finding again.
+	return [piece for piece in result if len(piece) >= 20][:MAX_PIECES]
+
+def indexChat(conversation: dict, project: str) -> None:
+	"""Bring the index of one chat up to date with its messages."""
+	global _matrix
+	chatId: str = conversation["id"]
+	messages: list[dict] = conversation["messages"]
+	try:
+		created: float = datetime.fromisoformat(conversation["updated"]).timestamp()
+	except (ValueError, OSError):
+		created = time.time()
+	with LOCK:
+		db: sqlite3.Connection = connect()
+		row: tuple | None = db.execute("SELECT indexed FROM chats WHERE chat = ?", (chatId,)).fetchone()
+		# The last two messages can still change (a reply written again), so they are compared again.
+		start: int = max(0, min(row[0] if row else 0, len(messages)) - 2)
+		changed: bool = db.execute("DELETE FROM memories WHERE kind = 'message' AND chat = ? AND position >= ?", (chatId, len(messages))).rowcount > 0
+		db.execute("UPDATE memories SET project = ? WHERE chat = ? AND project != ?", (project, chatId, project))
+		for position in range(start, len(messages)):
+			message: dict = messages[position]
+			content: object = message.get("content")
+			wanted: list[str] = pieces(content) if isinstance(content, str) and message.get("role") in ("user", "assistant") else []
+			stored: list[str] = [found[0] for found in db.execute("SELECT text FROM memories WHERE kind = 'message' AND chat = ? AND position = ? ORDER BY id", (chatId, position))]
+			if stored == wanted:
+				continue
+			changed = True
+			db.execute("DELETE FROM memories WHERE kind = 'message' AND chat = ? AND position = ?", (chatId, position))
+			for piece in wanted:
+				db.execute("INSERT INTO memories(kind, project, chat, position, role, text, created, used) VALUES ('message', ?, ?, ?, ?, ?, ?, ?)", (project, chatId, position, message["role"], piece, created, created))
+		db.execute("INSERT OR REPLACE INTO chats VALUES (?, ?)", (chatId, len(messages)))
+		db.commit()
+		if changed:
+			_matrix = None
+	if changed:
+		PENDING.set()
+
+def deleteChat(chatId: str) -> None:
+	"""Forget a deleted chat's messages. Facts it saved stay with the project."""
+	global _matrix
+	with LOCK:
+		db: sqlite3.Connection = connect()
+		db.execute("DELETE FROM memories WHERE kind = 'message' AND chat = ?", (chatId,))
+		db.execute("DELETE FROM chats WHERE chat = ?", (chatId,))
+		db.commit()
+		_matrix = None
+
+def moveChat(chatId: str, project: str) -> None:
+	"""A chat moved to another project takes its messages and the facts it saved with it."""
+	with LOCK:
+		db: sqlite3.Connection = connect()
+		db.execute("UPDATE memories SET project = ? WHERE chat = ? AND kind != 'wiki'", (project, chatId))
+		db.commit()
+
+def renameProject(old: str, new: str) -> None:
+	with LOCK:
+		db: sqlite3.Connection = connect()
+		db.execute("UPDATE memories SET project = ? WHERE project = ?", (new, old))
+		db.execute("UPDATE meta SET name = ? WHERE name = ?", ("wiki:" + new, "wiki:" + old))
+		db.commit()
+
+def checkFact(fact: str) -> str:
+	fact = " ".join(fact.split())
+	if not 8 <= len(fact) <= 240:
+		raise ValueError("Write the fact as one sentence of 8 to 240 characters.")
+	if PRIVATE_RE.search(fact) or "```" in fact:
+		raise ValueError("Facts cannot hold secrets, links, email addresses, long tokens or code blocks.")
+	return fact
+
+def remember(project: str, chatId: str, fact: str, forget: bool) -> str:
+	"""Save or remove one fact the model was asked to keep. Saved facts never fade and go out with every request in their project."""
+	global _matrix
+	fact = checkFact(fact)
+	with LOCK:
+		db: sqlite3.Connection = connect()
+		# Any chat's copy counts, so the same fact is never stored twice and any chat can forget it.
+		existing: tuple | None = db.execute("SELECT id, role FROM memories WHERE kind = 'fact' AND project = ? AND lower(text) = lower(?)", (project, fact)).fetchone()
+		if forget:
+			if existing is None:
+				raise ValueError("No saved fact matches that text exactly. Use search_memory to find the saved wording.")
+			db.execute("DELETE FROM memories WHERE id = ?", (existing[0],))
+			db.commit()
+			_matrix = None
+			return "Forgot: " + fact
+		if existing is not None and existing[1] == "saved":
+			return "Already remembered."
+		if db.execute("SELECT count(*) FROM memories WHERE kind = 'fact' AND role = 'saved' AND project = ?", (project,)).fetchone()[0] >= FACT_LIMIT:
+			raise ValueError(f"This project already holds {FACT_LIMIT} facts. Forget an outdated one first.")
+		if existing is not None:
+			# A fact learned earlier that the model now saves on purpose is promoted.
+			db.execute("UPDATE memories SET role = 'saved', trust = 1, chat = ? WHERE id = ?", (chatId, existing[0]))
+		else:
+			now: float = time.time()
+			db.execute("INSERT INTO memories(kind, project, chat, position, role, text, created, used) VALUES ('fact', ?, ?, 0, 'saved', ?, ?, ?)", (project, chatId, fact, now, now))
+		db.commit()
+	PENDING.set()
+	return "Remembered for this project: " + fact
+
+def learn(project: str, chatId: str, facts: list) -> int:
+	"""Store facts taken from a finished exchange. They start half trusted; being found again raises that, time lowers it."""
+	added: int = 0
+	now: float = time.time()
+	with LOCK:
+		db: sqlite3.Connection = connect()
+		for fact in facts[:3]:
+			if not isinstance(fact, str):
+				continue
+			try:
+				fact = checkFact(fact)
+			except ValueError:
+				continue
+			existing: tuple | None = db.execute("SELECT id FROM memories WHERE kind = 'fact' AND lower(text) = lower(?)", (fact,)).fetchone()
+			if existing is not None:
+				# Said again: more likely true.
+				db.execute("UPDATE memories SET trust = min(1, trust + 0.1), used = ? WHERE id = ?", (now, existing[0]))
+				continue
+			db.execute("INSERT INTO memories(kind, project, chat, position, role, text, created, used, trust) VALUES ('fact', ?, ?, 0, 'learned', ?, ?, ?, 0.5)", (project, chatId, fact, now, now))
+			added += 1
+		db.commit()
+	if added:
+		PENDING.set()
+	return added
+
+def importLegacy(root: Path) -> None:
+	"""Take the facts and preferences of the memory.json files the old memory system left, then delete each file. Its chat notes are dropped: the chats themselves are indexed."""
+	now: float = time.time()
+	with LOCK:
+		db: sqlite3.Connection = connect()
+		for file in [root / "memory.json"] + sorted(root.glob("*/memory.json")):
+			try:
+				data: object = json.loads(file.read_text(encoding="utf-8"))
+			except (OSError, ValueError):
+				continue
+			if not isinstance(data, dict) or "messages" in data:
+				continue
+			# The file at the top holds general preferences; they apply to every project.
+			project: str = "" if file.parent == root else file.parent.name
+			for key, value in data.items():
+				if not isinstance(value, str) or not value.strip() or (project and not key.startswith("fact:")):
+					continue
+				chatId: str = key.split(":")[1] if project and key.count(":") >= 2 else ""
+				if db.execute("SELECT 1 FROM memories WHERE kind = 'fact' AND project = ? AND lower(text) = lower(?)", (project, value)).fetchone() is None:
+					db.execute("INSERT INTO memories(kind, project, chat, position, role, text, created, used) VALUES ('fact', ?, ?, 0, 'saved', ?, ?, ?)", (project, chatId, " ".join(value.split()), now, now))
+			# Committed before the file goes, so a fact is never lost between the two.
+			db.commit()
+			file.unlink(missing_ok=True)
+	PENDING.set()
+
+def maintain() -> None:
+	"""Once a week: learned facts nobody found for a month lose trust, and the ones that sank are removed."""
+	global _matrix
+	now: float = time.time()
+	if now - float(meta("maintained") or 0) < WEEK:
+		return
+	with LOCK:
+		db: sqlite3.Connection = connect()
+		db.execute("UPDATE memories SET trust = trust * 0.8 WHERE kind = 'fact' AND role = 'learned' AND used < ?", (now - 30 * 86400,))
+		db.execute("DELETE FROM memories WHERE kind = 'fact' AND role = 'learned' AND trust < 0.15")
+		db.commit()
+		_matrix = None
+	meta("maintained", str(now))
+
+def setModel(name: str) -> None:
+	"""Vectors of one model mean nothing to another: when the model changes, every row is embedded again."""
+	global _matrix
+	if meta("embedder") == name:
+		return
+	with LOCK:
+		db: sqlite3.Connection = connect()
+		db.execute("UPDATE memories SET vector = NULL")
+		db.commit()
+		_matrix = None
+	meta("embedder", name)
+
+def pending(limit: int) -> list[tuple[int, str]]:
+	with LOCK:
+		PENDING.clear()
+		return connect().execute("SELECT id, text FROM memories WHERE vector IS NULL ORDER BY kind = 'message', id DESC LIMIT ?", (limit,)).fetchall()
+
+def storeVectors(ids: list[int], vectors: numpy.ndarray | None) -> None:
+	"""Keep the vectors of these rows; None marks them as impossible to embed. A learned fact that says what another fact says is merged into it."""
+	global _matrix
+	with LOCK:
+		db: sqlite3.Connection = connect()
+		for index, rowId in enumerate(ids):
+			db.execute("UPDATE memories SET vector = ? WHERE id = ?", (b"" if vectors is None else vectors[index].astype(numpy.float16).tobytes(), rowId))
+		db.commit()
+		_matrix = None
+		if vectors is None:
+			return
+		facts: list[tuple] = db.execute("SELECT id, role, vector FROM memories WHERE kind = 'fact' AND length(vector) > 0 ORDER BY id").fetchall()
+		for rowId, role, blob in facts:
+			if rowId not in ids or role != "learned":
+				continue
+			mine: numpy.ndarray = numpy.frombuffer(blob, dtype=numpy.float16).astype(numpy.float32)
+			for otherId, _otherRole, otherBlob in facts:
+				if otherId >= rowId or len(otherBlob) != len(blob):
+					continue
+				if float(mine @ numpy.frombuffer(otherBlob, dtype=numpy.float16).astype(numpy.float32)) > SAME_FACT:
+					db.execute("DELETE FROM memories WHERE id = ?", (rowId,))
+					db.execute("UPDATE memories SET trust = min(1, trust + 0.1), used = ? WHERE id = ?", (time.time(), otherId))
+					break
+		db.commit()
+
+def queryTerms(text: str) -> list[str]:
+	terms: list[str] = []
+	for term in re.findall(r"\w{3,}", text.casefold()):
+		if term not in STOP_WORDS and term not in terms:
+			terms.append(term)
+	return terms[:24]
+
+def find(query: str, chatId: str = "", skip: set[int] | None = None, limit: int = 6, project: str = "", gated: bool = True) -> list[dict]:
+	"""The memories that best answer query, best first: full-text and vector hits merged by rank, weighted by trust and age. Messages of chatId are left out, since that chat already has them."""
+	global _matrix
+	terms: list[str] = queryTerms(query)
+	if not terms:
+		return []
+	vector: numpy.ndarray | None = None
+	if embedQuery is not None:
+		try:
+			vector = embedQuery(query[:2000])
+		except (OSError, ValueError):
+			vector = None
+	scores: dict[int, float] = {}
+	with LOCK:
+		db: sqlite3.Connection = connect()
+		lexical: list[tuple] = db.execute("SELECT rowid FROM words WHERE words MATCH ? ORDER BY bm25(words) LIMIT 40", (" OR ".join('"' + term + '"' for term in terms),)).fetchall()
+		for rank, (rowId,) in enumerate(lexical):
+			scores[rowId] = 1 / (60 + rank)
+		if vector is not None:
+			if _matrix is None:
+				# ponytail: every vector in RAM and compared one by one, 2 KB each. Fine to about 100,000 pieces; past that, an approximate index.
+				stored: list[tuple] = db.execute("SELECT id, vector FROM memories WHERE length(vector) = ?", (len(vector) * 2,)).fetchall()
+				_matrix = (numpy.array([rowId for rowId, _blob in stored], dtype=numpy.int64), numpy.frombuffer(b"".join(blob for _rowId, blob in stored), dtype=numpy.float16).astype(numpy.float32).reshape(len(stored), len(vector)))
+			if len(_matrix[0]):
+				similar: numpy.ndarray = _matrix[1] @ vector.astype(numpy.float32)
+				rank = 0
+				for index in numpy.argsort(-similar)[:40]:
+					if similar[index] < MIN_COSINE:
+						break
+					scores[int(_matrix[0][index])] = scores.get(int(_matrix[0][index]), 0) + 1 / (60 + rank) + 1
+					rank += 1
+		found: list[dict] = []
+		now: float = time.time()
+		for rowId, score in scores.items():
+			if skip and rowId in skip:
+				continue
+			row: tuple | None = db.execute("SELECT kind, project, chat, role, text, created, used, trust FROM memories WHERE id = ?", (rowId,)).fetchone()
+			if row is None or (row[0] == "message" and row[2] == chatId) or (project and row[1].casefold() != project.casefold()):
+				continue
+			# A vector hit already passed its gate (the + 1 above). A hit by words alone must share two of the request's words, or its only one.
+			if gated and score < 1:
+				lowered: str = row[4].casefold()
+				if sum(1 for term in terms if term in lowered) < min(2, len(terms)):
+					continue
+			weight: float = 1.0
+			if row[0] == "fact":
+				weight = 1.3 * (0.5 + row[7])
+			elif row[0] == "wiki":
+				weight = 1.2
+			score = (score % 1 + (0.02 if score >= 1 else 0)) * weight * (0.5 + 0.5 * math.pow(2, -(now - row[6]) / 86400 / HALF_LIFE))
+			found.append({"id": rowId, "kind": row[0], "project": row[1], "chat": row[2], "role": row[3], "text": row[4], "created": row[5], "score": score})
+	found.sort(key=lambda item: item["score"], reverse=True)
+	return found[:limit]
+
+def notes(chatId: str, project: str, request: str, titles: dict[str, str], seen: set[int]) -> list[str]:
+	"""Lines to send with a request: the project's saved facts, then what was found for this request. seen holds what this chat was already given."""
+	with LOCK:
+		pinned: list[tuple] = connect().execute("SELECT id, text FROM memories WHERE kind = 'fact' AND role = 'saved' AND project IN (?, '') ORDER BY id", (project,)).fetchall()
+	lines: list[str] = [text for _rowId, text in pinned]
+	found: list[dict] = find(request, chatId, seen | {rowId for rowId, _text in pinned})
+	for item in found:
+		seen.add(item["id"])
+		if item["kind"] == "fact":
+			lines.append("Learned earlier, may be outdated: " + item["text"])
+		elif item["kind"] == "wiki":
+			lines.append(f"Wiki of project {item['project']}: " + item["text"][:700])
+		else:
+			who: str = "user wrote" if item["role"] == "user" else "assistant answered"
+			lines.append(f"Chat \"{titles.get(item['chat'], 'untitled')}\" in {item['project']}, {datetime.fromtimestamp(item['created']).date()}, {who}: " + item["text"][:500])
+	if found:
+		now: float = time.time()
+		with LOCK:
+			db: sqlite3.Connection = connect()
+			for item in found:
+				# Being found is the feedback: it keeps a memory fresh and raises a learned fact's trust.
+				db.execute("UPDATE memories SET used = ?, uses = uses + 1, trust = CASE WHEN role = 'learned' THEN min(1, trust + 0.05) ELSE trust END WHERE id = ?", (now, item["id"]))
+			db.commit()
+	return lines
+
+def search(query: str, project: str, limit: int) -> str:
+	"""For the search_memory tool: the best matches as lines, without the recall gate."""
+	hits: list[str] = []
+	for item in find(query, limit=limit, project=project, gated=False):
+		label: str = item["kind"] if item["kind"] != "message" else item["role"]
+		hits.append(f"{item['project'] or 'general'} | {label} | {datetime.fromtimestamp(item['created']).date()} | " + " ".join(item["text"][:320].split()))
+	return "\n".join(hits) or "No matching memories."
+
+def wikiDue(project: str) -> str:
+	"""The notes to write a project's wiki from, or '' while too little is new."""
+	with LOCK:
+		db: sqlite3.Connection = connect()
+		facts: list[tuple] = db.execute("SELECT text FROM memories WHERE kind = 'fact' AND project = ? ORDER BY id", (project,)).fetchall()
+		if len(facts) < WIKI_EVERY or len(facts) - int(meta("wiki:" + project) or 0) < WIKI_EVERY:
+			return ""
+		asked: list[tuple] = db.execute("SELECT text FROM memories WHERE kind = 'message' AND role = 'user' AND project = ? ORDER BY id DESC LIMIT 12", (project,)).fetchall()
+	return "Facts:\n" + "\n".join("- " + text for (text,) in facts) + "\n\nRecent requests:\n" + "\n".join("- " + " ".join(text[:300].split()) for (text,) in asked)
+
+def storeWiki(project: str, markdown: str) -> int:
+	"""Replace a project's wiki with the sections of markdown, one memory per '## ' section."""
+	global _matrix
+	now: float = time.time()
+	pages: list[str] = []
+	for section in re.split(r"(?m)^##\s+", markdown)[1:]:
+		section = section.strip()
+		if 40 <= len(section) and not PRIVATE_RE.search(section) and "```" not in section:
+			pages.append(section[:1200])
+	with LOCK:
+		db: sqlite3.Connection = connect()
+		count: int = db.execute("SELECT count(*) FROM memories WHERE kind = 'fact' AND project = ?", (project,)).fetchone()[0]
+		if pages:
+			db.execute("DELETE FROM memories WHERE kind = 'wiki' AND project = ?", (project,))
+			for page in pages[:6]:
+				db.execute("INSERT INTO memories(kind, project, chat, position, role, text, created, used) VALUES ('wiki', ?, '', 0, ?, ?, ?, ?)", (project, page.splitlines()[0][:80], page, now, now))
+			db.commit()
+			_matrix = None
+	# Counted even when the model wrote nothing usable, so it is not asked again after every reply.
+	meta("wiki:" + project, str(count))
+	if pages:
+		PENDING.set()
+	return len(pages)
+
+def counts() -> dict[str, int]:
+	with LOCK:
+		db: sqlite3.Connection = connect()
+		result: dict[str, int] = {kind: count for kind, count in db.execute("SELECT kind, count(*) FROM memories GROUP BY kind")}
+		result["vectors"] = db.execute("SELECT count(*) FROM memories WHERE length(vector) > 0").fetchone()[0]
+	return result
+
+if __name__ == "__main__":
+	import tempfile
+
+	DB_PATH = Path(tempfile.mkdtemp(), "memory.db")
+	indexChat({"id": "a", "updated": "2026-01-01T10:00:00", "messages": [{"role": "user", "content": "The launcher crashes on startup when the sandbox setting is enabled."}, {"role": "assistant", "content": "Fixed: the sandbox wrapper now checks the folder first."}]}, "Alpha")
+	assert find("sandbox crashes startup", "b")[0]["chat"] == "a" and not find("sandbox crashes startup", "a") and not find("thanks") and not find("unrelated banana topic", "b")
+	assert remember("Alpha", "a", "Build with python daedalus.py from the repo root.", False).startswith("Remembered") and remember("Alpha", "b", "Build with python daedalus.py from the repo root.", False) == "Already remembered."
+	assert learn("Alpha", "a", ["The user prefers tabs for indentation.", "x", "see https://example.com/secret"]) == 1
+	seen: set[int] = set()
+	assert notes("b", "Alpha", "why does the sandbox crash at startup", {"a": "Crash"}, seen)[0].startswith("Build with") and len(seen) == 1 and len(notes("b", "Alpha", "why does the sandbox crash at startup", {}, seen)) == 1
+	deleteChat("a")
+	assert not find("sandbox crashes startup", "b") and counts()["fact"] == 2
+	close()
+	print("recall ok")

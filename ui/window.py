@@ -19,9 +19,10 @@ from tools.agents._team import Team
 from chat.attachments import AttachmentControls
 from chat.conversations import ConversationStore, chatTitle, loadConversations
 from chat.generation import ChatGeneration
-from chat.memory import PRIVATE_RE, ProjectMemory
+from chat import recall
 from chat.providers import ProviderControls
 from ui.glow import Glow
+from core.embedder import Embedder
 from core.config import AUTO_PRESET, EventQueue, HERE, IS_WINDOWS, SETTINGS_PATH, UI_FONT, loadSettings
 from core.server import ServerControls, serverReady, setPort
 from core.updater import checkForUpdate
@@ -31,7 +32,7 @@ from ui.settings import SettingsPanel
 from ui.sidebar import Sidebar
 from ui.theme import EDGE, MUTED, PANEL, SHELL, TEXT, Theme, roundedPanel
 
-class Launcher(Theme, Dialogs, Sidebar, Composer, SettingsPanel, ConversationStore, ProjectMemory, AttachmentControls, ProviderControls, ChatGeneration, ServerControls):
+class Launcher(Theme, Dialogs, Sidebar, Composer, SettingsPanel, ConversationStore, AttachmentControls, ProviderControls, ChatGeneration, ServerControls):
 	def __init__(self, root: tk.Tk) -> None:
 		self.root: tk.Tk = root
 		self.plugins = _plugins.Manager(Path(HERE, "plugins"))
@@ -51,9 +52,11 @@ class Launcher(Theme, Dialogs, Sidebar, Composer, SettingsPanel, ConversationSto
 		self.serverPaused: bool = False
 		self.busy: bool = False
 		self.projects: dict[str, list[str]] = {}
-		self.notes: dict[str, str] = {}
-		self.preferences: dict[str, str] = {}
+		# True while the local model is asked what to remember from a finished reply.
 		self.memoryBusy: bool = False
+		# Per chat, the memories it was already given, so none is sent twice.
+		self.recalled: dict[str, set[int]] = {}
+		self.embedder: Embedder = Embedder(self.settings, self.events)
 		self.draftProject: str = ""
 		self.dragRow: str = ""
 		self.dropRow: str = ""
@@ -126,7 +129,7 @@ class Launcher(Theme, Dialogs, Sidebar, Composer, SettingsPanel, ConversationSto
 		style: ttk.Style = self.applyTheme(root)
 		self.modelFile: tk.StringVar = tk.StringVar(value=self.settings["model_file"])
 		try:
-			self.conversations: list[dict] = loadConversations(self.projects, self.notes, self.preferences)
+			self.conversations: list[dict] = loadConversations(self.projects)
 			for conversation in self.conversations:
 				if conversation["messages"]:
 					first: str = conversation["messages"][0]["content"]
@@ -137,6 +140,8 @@ class Launcher(Theme, Dialogs, Sidebar, Composer, SettingsPanel, ConversationSto
 			self.prompt("Cannot load conversations", str(error))
 			raise
 
+		if self.settings["memory"]:
+			self.startMemory()
 		self.chatModel: tk.StringVar = tk.StringVar(value=self.settings["chat_model"])
 		notebook: ttk.Notebook = ttk.Notebook(root)
 		notebook.pack(fill="both", expand=True)
@@ -233,13 +238,6 @@ class Launcher(Theme, Dialogs, Sidebar, Composer, SettingsPanel, ConversationSto
 					self.showFiles(files)
 			elif kind == "progress":
 				self.showProgress(value)
-			elif kind == "project_note":
-				self.memoryBusy = False
-				chat: dict | None = self.findConversation(value[0])
-				note: str = value[2]
-				if chat and note and chat["messages"][-1] is value[1] and not PRIVATE_RE.search(note):
-					self.notes[chat["id"]] = note[:320]
-					self.saveMemory(self.chatPath(chat["id"]).parent.name)
 			elif kind == "goal_checkpoint":
 				chatId, state = value
 				if self.goal and self.goal.session == chatId and self.busyChat is not None:
@@ -307,6 +305,19 @@ class Launcher(Theme, Dialogs, Sidebar, Composer, SettingsPanel, ConversationSto
 
 		threading.Thread(target=wrapper, daemon=True).start()
 
+	def startMemory(self) -> None:
+		"""Index the chats that changed since the last run, off the UI thread, and start the embedding server."""
+		def index() -> None:
+			for conversation in list(self.conversations):
+				recall.quietly(recall.indexChat, conversation, self.chatPath(conversation["id"]).parent.name)
+
+		threading.Thread(target=index, daemon=True).start()
+		self.embedder.settings = self.settings
+		self.embedder.start()
+		if not self.embedder.modelPath().is_file() and not self.settings["embed_declined"]:
+			# After the window is up: the offer is a dialog.
+			self.root.after(1500, self.setupMemory)
+
 	def close(self) -> None:
 		from tools import _jobs
 
@@ -344,6 +355,7 @@ class Launcher(Theme, Dialogs, Sidebar, Composer, SettingsPanel, ConversationSto
 					self.busyChat["goal"] = self.goal.snapshot()
 					self.saveConversation(self.busyChat)
 				_jobs.shutdown()
+				self.embedder.stop()
 				# Loaded only once an MCP tool ran; its servers would otherwise outlive the window.
 				mcp = sys.modules.get("tools._mcp")
 				if mcp is not None:

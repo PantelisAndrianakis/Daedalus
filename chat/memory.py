@@ -1,73 +1,13 @@
-"""Prepare model messages, project notes and compacted history."""
+"""Prepare model messages and compacted history. Long-term memory is in chat/recall.py."""
 import base64
 import hashlib
 import io
 import json
 import re
-import threading
 from pathlib import Path
 
-from core.config import HERE, writeJson
+from core.config import HERE
 from core.server import postJson
-
-# Remembered facts live in a project's memory.json beside chat notes, keyed fact:<chat id>:<text hash> so a chat's own facts can follow it to another project.
-# Chat ids are file names and never hold a colon.
-FACT_PREFIX: str = "fact:"
-FACT_LIMIT: int = 20
-# Guards memory.json read-modify-write between the remember tool (worker thread) and saveMemory (UI thread).
-MEMORY_LOCK: threading.Lock = threading.Lock()
-
-def storedFacts(path: Path) -> dict[str, str]:
-	if not path.is_file():
-		return {}
-	data: object = json.loads(path.read_text(encoding="utf-8"))
-	if not isinstance(data, dict):
-		return {}
-	return {key: value for key, value in data.items() if key.startswith(FACT_PREFIX) and isinstance(value, str)}
-
-def remember(path: Path, fact: str, forget: bool, chatId: str) -> str:
-	"""Add or remove one fact in the project memory file at path, recording the chat that saved it."""
-	fact = " ".join(fact.split())
-	if not 8 <= len(fact) <= 240:
-		raise ValueError("Write the fact as one sentence of 8 to 240 characters.")
-	if PRIVATE_RE.search(fact) or "```" in fact:
-		raise ValueError("Facts cannot hold secrets, links, email addresses, long tokens or code blocks.")
-
-	digest: str = ":" + hashlib.sha1(fact.casefold().encode("utf-8")).hexdigest()[:12]
-	with MEMORY_LOCK:
-		data: dict = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
-		# Any chat's copy counts, so the same fact is never stored twice and any chat can forget it.
-		existing: str | None = next((name for name in data if name.startswith(FACT_PREFIX) and name.endswith(digest)), None)
-		if forget:
-			if existing is None:
-				raise ValueError("No saved fact matches that text exactly. Use search_memory to find the saved wording.")
-			del data[existing]
-			writeJson(path, data)
-			return "Forgot: " + fact
-		if existing is not None:
-			return "Already remembered."
-		if sum(1 for name in data if name.startswith(FACT_PREFIX)) >= FACT_LIMIT:
-			raise ValueError(f"This project already holds {FACT_LIMIT} facts. Forget an outdated one first.")
-		data[FACT_PREFIX + chatId + digest] = fact
-		writeJson(path, data)
-	return "Remembered for this project: " + fact
-
-def moveFacts(source: Path, target: Path, chatId: str) -> None:
-	"""Carry the facts one chat saved from its old project memory file to its new one."""
-	own: str = FACT_PREFIX + chatId + ":"
-	with MEMORY_LOCK:
-		old: dict = json.loads(source.read_text(encoding="utf-8")) if source.is_file() else {}
-		moving: dict[str, str] = {key: value for key, value in old.items() if key.startswith(own)}
-		if not moving:
-			return
-		new: dict = json.loads(target.read_text(encoding="utf-8")) if target.is_file() else {}
-		# ponytail: a move can take the target past FACT_LIMIT; remember refuses new facts until some are forgotten.
-		new.update(moving)
-		# Target first: a crash between the writes leaves a duplicate, never a loss.
-		writeJson(target, new)
-		for key in moving:
-			del old[key]
-		writeJson(source, old)
 
 def imageFile(url: str) -> str:
 	"""An attached image's data URL saved once as temp/images/<hash>.png, the format the media tools read, and its path."""
@@ -108,36 +48,7 @@ COMPACT_KEEP: int = 4
 IMAGE_TOKENS: int = 1500
 SUMMARY_PROMPT: str = "Summarize the conversation below so you can continue it later without seeing it. Keep every fact, name, number, decision, code identifier, file name and user preference; drop small talk. Write it as compact notes, at most 800 words."
 
-PREFERENCE_RE: re.Pattern = re.compile(r"\b(?:i (?:prefer|like|want|dislike|hate|do not like|don't like)|please (?:use|avoid|keep)|always|never|instead of|from now on|keep using|do not use|don't use)\b", re.I)
 PRIVATE_RE: re.Pattern = re.compile(r"(?i)password|passphrase|secret|api[ _-]?key|authorization|bearer |private key|token\s*[:=]|[a-z0-9_+/=-]{36,}|https?://|\S+@\S+")
-
-def projectNotes(conversation: dict) -> str:
-	"""Extract recent requests and explicit preferences without copying model output or attachments."""
-	preferences: list[str] = []
-	requests: list[str] = []
-	for message in reversed(conversation["messages"]):
-		if message["role"] != "user":
-			continue
-
-		text: str = message["content"]
-		if "```" in text or PRIVATE_RE.search(text):
-			continue
-
-		for sentence in reversed(re.split(r"(?<=[.!?])\s+|[\r\n]+", text[:3000])):
-			sentence = sentence.strip()
-			if not sentence or len(sentence) > 240 or sentence.startswith((">", "#", "{", "[")):
-				continue
-
-			if PREFERENCE_RE.search(sentence):
-				if len(preferences) < 4 and sentence not in preferences:
-					preferences.append(sentence)
-			elif len(requests) < 2 and sentence not in requests:
-				requests.append(sentence)
-
-		if len(preferences) == 4 and len(requests) == 2:
-			break
-
-	return " ".join(preferences + requests)[:600]
 
 def chatTokens(messages: list[dict]) -> int:
 	"""Tokens the server will see for these messages, counted with its own tokenizer."""
@@ -191,47 +102,3 @@ def summaryOf(earlier: str, batch: list[str]) -> str:
 	parts: list[str] = ([f"EARLIER SUMMARY:\n{earlier}"] if earlier else []) + batch
 	reply: dict = postJson("/v1/chat/completions", {"messages": [{"role": "user", "content": SUMMARY_PROMPT + "\n\n" + "\n\n".join(parts)}], "max_tokens": 2000, "temperature": 0.2, "chat_template_kwargs": {"enable_thinking": False}}, 1800)
 	return reply["choices"][0]["message"]["content"].strip()
-
-class ProjectMemory:
-	def projectMemory(self, conversation: dict) -> list[str]:
-		# Facts the model chose to remember come first and do not count against the three automatic notes.
-		try:
-			facts: list[str] = list(storedFacts(self.chatPath(conversation["id"]).parent / "memory.json").values())
-		except (OSError, ValueError):
-			facts = []
-		general: list[str] = list(self.preferences.values())[:2]
-		for members in self.projects.values():
-			if conversation["id"] in members:
-				break
-		else:
-			return facts + general
-
-		ids: set[str] = set(members)
-		request: str = ""
-		for message in reversed(conversation["messages"]):
-			if message["role"] == "user":
-				request = message["content"]
-				break
-
-		terms: set[str] = set(re.findall(r"\w{4,}", request.casefold())) - {"please", "this", "that", "with", "from", "what", "have", "make", "would", "could", "your", "more", "want", "about", "there", "should", "like"}
-		preferences: list[str] = []
-		topics: list[str] = []
-		for chat in self.conversations:
-			if chat is conversation or chat["id"] not in ids:
-				continue
-
-			note: str = self.notes.get(chat["id"], "")
-			for sentence in re.split(r"(?<=[.!?])\s+|[\r\n]+", note):
-				if not sentence or sentence in preferences or sentence in topics:
-					continue
-
-				if PREFERENCE_RE.search(sentence) or re.search(r"\bprefers?\b", sentence, re.I):
-					if len(preferences) < 3:
-						preferences.append(sentence[:160])
-				elif len(topics) < 2 and terms.intersection(re.findall(r"\w{4,}", sentence.casefold())):
-					topics.append(sentence[:160])
-
-			if len(preferences) == 3 and len(topics) == 2:
-				break
-
-		return facts + (preferences[:1] + general + topics + preferences[1:])[:3]

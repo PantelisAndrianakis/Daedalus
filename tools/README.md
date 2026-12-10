@@ -7,7 +7,7 @@ Restart Daedalus after adding or changing a tool. Use the same interpreter as th
 - [Game development](game/README.md) covers builds, playtesting, video recording, asset creation and performance checks.
 - `files`, `search`, `git` and `svn` handle files, source navigation and repository inspection.
 - [Coding and recovery](coding/README.md) covers builds, tests, bulk edits and snapshots. Local edit history lives in `~/.daedalus/history`.
-- `memory` indexes projects, searches code locally, compares files with previous reads and estimates context usage. Indexes and file baselines live in `~/.daedalus/index`. Searching saved chats requires approval and can send matching text to the selected provider.
+- `memory` indexes projects, searches code locally, compares files with previous reads and estimates context usage. Indexes and file baselines live in `~/.daedalus/index`. `remember` saves a fact for the project and `search_memory` searches long-term memory (facts, wiki pages and every earlier chat) by words and by meaning; both require approval and searching can send matching text to the selected provider.
 - `agents` runs read-only investigations in parallel. Collect results with `wait_agent` before the reply ends. `tasks` manages commands and task lists. `goals` manages Goal Mode.
 - `browser` uses a separate Playwright browser per chat. Run `python -m playwright install chromium` once. `web` handles web searches and page requests. `system` inspects processes, ports, logs and HTTP responses.
 - `desktop` controls Windows. [Blender](blender/README.md) uses normal chat permissions. Blender scripts require review even in Autonomous mode.

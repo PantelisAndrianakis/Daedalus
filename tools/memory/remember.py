@@ -11,5 +11,5 @@ PARAMETERS: dict = {
 def run(path: Path | None, args: dict, stop: threading.Event, snapshots: dict[Path, bytes]) -> str:
 	save = args["_services"].get("remember")
 	if save is None:
-		raise ValueError("Project memory is unavailable in this chat.")
+		raise ValueError("Memory is switched off in Settings.")
 	return save(args["fact"], args.get("forget", False))

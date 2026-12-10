@@ -70,6 +70,13 @@ DEFAULTS: dict = {
 	"last_chat": "",
 	"auto_update": True,
 	"sandbox_shell": False,
+	# Long-term memory: chats, facts and wiki pages are indexed and the relevant ones are sent with each request.
+	"memory": True,
+	# The model that turns text into vectors for memory search. It runs on the CPU in about 700 MB of RAM.
+	"embed_repo": "MobiusDevelopment/Qwen3-Embedding-0.6B-Q8_0",
+	"embed_file": "Qwen3-Embedding-0.6B-Q8_0.gguf",
+	# True once the user turned the model download down; switching memory off and on offers it again.
+	"embed_declined": False,
 	"show_thinking": True,
 	"chat_model": LOCAL_MODEL,
 	# Models offered in the chat per tool, comma separated; "default" is the tool's own default model.

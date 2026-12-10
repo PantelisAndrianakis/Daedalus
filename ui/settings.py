@@ -167,6 +167,7 @@ class SettingsPanel:
 		self.rememberChat: tk.BooleanVar = tk.BooleanVar(value=self.settings["remember_chat"])
 		self.autoUpdate: tk.BooleanVar = tk.BooleanVar(value=self.settings["auto_update"])
 		self.sandboxShell: tk.BooleanVar = tk.BooleanVar(value=self.settings["sandbox_shell"])
+		self.memoryOn: tk.BooleanVar = tk.BooleanVar(value=self.settings["memory"])
 
 		local: tk.Frame = pages["Local model"]
 		section(local, 0, "Model source")
@@ -281,6 +282,9 @@ class SettingsPanel:
 		section(generation, 8, "Shell commands")
 		toggle(generation, 9, "Sandbox every shell command", self.sandboxShell)
 		tk.Label(generation, text="Commands can change files only in the working folder and the chat's temporary folder. Reading and the network stay open. Installs that write elsewhere fail. Cloud providers' own tools are not covered.", bg=WORKSPACE, fg=MUTED, font=(UI_FONT, 9), wraplength=410, justify="left").grid(row=10, column=0, columnspan=3, sticky="w")
+		section(generation, 11, "Memory")
+		toggle(generation, 12, "Long-term memory", self.memoryOn)
+		tk.Label(generation, text="Every chat is indexed. Saved facts, and what earlier chats hold on a request, are sent with it; with a cloud provider selected they go to that provider. After each reply the local model notes lasting facts and keeps a short wiki per project. A 640 MB model, downloaded once, runs on the CPU in about 1 GB of RAM to find memories by meaning.", bg=WORKSPACE, fg=MUTED, font=(UI_FONT, 9), wraplength=410, justify="left").grid(row=13, column=0, columnspan=3, sticky="w")
 
 		cloud: tk.Frame = pages["Providers"]
 		section(cloud, 0, "Chat model")
@@ -672,6 +676,7 @@ class SettingsPanel:
 		elif not IS_WINDOWS and self.root.attributes("-zoomed"):
 			state = "zoomed"
 
+		memoryWas: bool = self.settings["memory"]
 		self.settings = {
 			"window_state": state,
 			"remember_chat": remember,
@@ -702,6 +707,10 @@ class SettingsPanel:
 			"auto_start": self.autoStart.get(),
 			"auto_update": self.autoUpdate.get(),
 			"sandbox_shell": self.sandboxShell.get(),
+			"memory": self.memoryOn.get(),
+			"embed_repo": self.settings["embed_repo"],
+			"embed_file": self.settings["embed_file"],
+			"embed_declined": self.settings["embed_declined"] and memoryWas and self.memoryOn.get(),
 			"show_thinking": self.showThinking.get(),
 			"chat_model": self.chatModel.get(),
 			"cli_models": {tool: variable.get().strip() for tool, variable in self.cliModelVars.items()},
@@ -717,6 +726,10 @@ class SettingsPanel:
 			self.settings[role + "_alignment"] = value
 			self.view.tag_configure(role, justify=ALIGNMENTS[value])
 		saveSettings(self.settings)
+		if self.settings["memory"] and not memoryWas:
+			self.startMemory()
+		elif memoryWas and not self.settings["memory"]:
+			self.embedder.stop()
 		setPort(self.settings["port"])
 		self.chatModelBox["values"] = [LOCAL_PROVIDER] + cliModels(self.settings["cli_models"])
 

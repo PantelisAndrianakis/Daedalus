@@ -11,7 +11,7 @@ from tkinter import ttk
 from tools import _notify, _plugin_ui
 
 from chat.conversations import nowIso
-from chat.memory import moveFacts
+from chat import recall
 from core.config import CONV_DIR, UI_FONT, validComponent, writeJson
 from ui.theme import EDGE, MUTED, SHELL, TEXT, roundedPanel
 
@@ -207,13 +207,13 @@ class Sidebar:
 					raise FileExistsError(destination)
 				if previous != name:
 					source.rename(destination)
+					recall.quietly(recall.renameProject, previous, name)
 					self.projects[name] = self.projects.pop(previous)
 				if self.draftProject == previous:
 					self.draftProject = name
 					self.chatTitle.config(text=name)
 			else:
 				destination.mkdir()
-				writeJson(destination / "memory.json", {})
 				self.projects[name] = []
 		except OSError as error:
 			self.prompt("Cannot save project", str(error))
@@ -255,15 +255,9 @@ class Sidebar:
 		if destination:
 			self.projects[destination].append(chatId)
 
-		try:
-			moveFacts(Path(CONV_DIR, source or "Ungrouped", "memory.json"), Path(CONV_DIR, destination or "Ungrouped", "memory.json"), chatId)
-		except (OSError, ValueError) as error:
-			self.prompt("Cannot move remembered facts", str(error))
-
+		recall.quietly(recall.moveChat, chatId, destination or "Ungrouped")
 		self.refreshList()
 		self.chatList.see("chat:" + chatId)
-		self.saveMemory(destination)
-		self.saveMemory(source)
 		self.refreshWorkingFolder()
 
 	def beginDrag(self, event: tk.Event) -> str | None:
@@ -564,10 +558,10 @@ class Sidebar:
 		path: Path = self.chatPath(chatId)
 		path.unlink()
 		shutil.rmtree(path.with_suffix(".images"), ignore_errors=True)
-		self.notes.pop(chatId, None)
+		recall.quietly(recall.deleteChat, chatId)
+		self.recalled.pop(chatId, None)
 		if path.parent.name in self.projects:
 			self.projects[path.parent.name].remove(chatId)
-		self.saveMemory(path.parent.name)
 
 		self.conversations.remove(self.current)
 		self.refreshList()

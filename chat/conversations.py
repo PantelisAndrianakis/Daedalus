@@ -12,7 +12,8 @@ from pathlib import Path
 from tools import _logs
 
 from chat.usage import legacyUsage
-from chat.memory import FACT_PREFIX, MEMORY_LOCK, PRIVATE_RE, projectNotes, storedFacts
+from chat import recall
+from chat.memory import PRIVATE_RE
 from core.config import CONV_DIR, PROJECTS_PATH, validComponent, writeJson
 
 # Chat images (attachments, screenshots, generated pictures, video frames) are PNG data URLs in memory.
@@ -100,7 +101,7 @@ def loadImages(path: Path, conversation: dict) -> None:
 def nowIso() -> str:
 	return datetime.now().isoformat(timespec="seconds")
 
-def loadConversations(projects: dict[str, list[str]], notes: dict[str, str], preferences: dict[str, str]) -> list[dict]:
+def loadConversations(projects: dict[str, list[str]]) -> list[dict]:
 	"""Validate the entire archive before moving any legacy files. Folder membership wins on restart."""
 	root: Path = Path(CONV_DIR)
 	oldRoot: Path = root.with_name("conversations")
@@ -158,6 +159,7 @@ def loadConversations(projects: dict[str, list[str]], notes: dict[str, str], pre
 				raise ValueError(f"Invalid JSON object in {path}")
 
 			if path.name.casefold() == "memory.json":
+				# Left by the memory system before chat/recall.py; its facts were taken over.
 				if "messages" in data or path.name != "memory.json":
 					raise ValueError(f"Reserved memory filename: {path}")
 				continue
@@ -185,29 +187,6 @@ def loadConversations(projects: dict[str, list[str]], notes: dict[str, str], pre
 		if name != "Ungrouped":
 			projects.setdefault(name, [])
 
-	globalFile: Path = root / "memory.json"
-	if globalFile.exists():
-		preferences.update(json.loads(globalFile.read_text(encoding="utf-8")))
-		if not all(isinstance(value, str) for value in preferences.values()):
-			raise ValueError("Invalid general memory.")
-
-	memories: dict[str, dict] = {}
-	for name in names.values():
-		path = root / name / "memory.json"
-		memory: dict = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
-		if not isinstance(memory, dict) or not all(isinstance(value, str) for value in memory.values()):
-			raise ValueError(f"Invalid project memory: {path}")
-
-		memories[name] = memory
-		for chatId in projects.get(name, ungrouped):
-			if chatId in memory:
-				notes[chatId] = memory[chatId]
-
-	for chat in conversations:
-		chatId = chat["id"]
-		if chatId not in notes:
-			notes[chatId] = chat.get("projectNote") or projectNotes(chat)
-
 	if moves or index.exists():
 		backup: Path = Path(tempfile.mkdtemp(prefix="migration-", dir=root.parent))
 		sources: list[Path] = [source for source, destination in moves]
@@ -231,22 +210,6 @@ def loadConversations(projects: dict[str, list[str]], notes: dict[str, str], pre
 		if destination.exists():
 			raise FileExistsError(destination)
 		source.rename(destination)
-
-	for name, memory in memories.items():
-		path = root / name / "memory.json"
-		expected: dict = {}
-		for chatId in projects.get(name, ungrouped):
-			expected[chatId] = notes[chatId]
-		# Remembered facts are not chat notes; keep them when the file is normalized.
-		for key, value in memory.items():
-			if key.startswith(FACT_PREFIX):
-				expected[key] = value
-
-		if not path.exists() or memory != expected:
-			writeJson(path, expected)
-
-	if not globalFile.exists():
-		writeJson(globalFile, preferences)
 
 	if index.exists():
 		index.rename(backup / "original-projects.json")
@@ -277,37 +240,13 @@ class ConversationStore:
 				return Path(CONV_DIR, name, chatId + ".json")
 		return Path(CONV_DIR, "Ungrouped", chatId + ".json")
 
-	def saveMemory(self, name: str) -> None:
-		name = name or "Ungrouped"
-		members: list[str]
-		if name == "Ungrouped":
-			members = []
-			for path in Path(CONV_DIR, name).glob("*.json"):
-				if path.name != "memory.json":
-					members.append(path.stem)
-		else:
-			members = self.projects[name]
-
-		memory: dict[str, str] = {}
-		for chatId in members:
-			memory[chatId] = self.notes.get(chatId, "")
-
-		path: Path = Path(CONV_DIR, name, "memory.json")
-		try:
-			# Notes are rebuilt from chats; remembered facts exist only on disk, so carry them over.
-			with MEMORY_LOCK:
-				memory.update(storedFacts(path))
-				writeJson(path, memory)
-		except (OSError, ValueError) as error:
-			_logs.failure("daedalus", "Project memory save failed", error)
-			self.write(f"Cannot save project memory: {error}")
-
 	def saveConversation(self, conversation: dict) -> None:
 		path: Path = self.chatPath(conversation["id"])
 		stored: dict = storeImages(path, conversation)
 		writeJson(path, stored)
 		pruneImages(path, stored)
-		self.saveMemory(path.parent.name)
+		if self.settings.get("memory"):
+			recall.quietly(recall.indexChat, conversation, path.parent.name)
 
 	def findConversation(self, conversationId: str) -> dict | None:
 		if self.current is not None and self.current["id"] == conversationId:

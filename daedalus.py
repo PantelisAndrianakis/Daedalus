@@ -82,7 +82,7 @@ else:
 	from chat.attachments import attachmentPreview, imageDataUrl
 	from chat.conversations import chatTitle, loadConversations, nowIso
 	from chat.generation import chatServices, streamChat
-	from chat.memory import COMPACT_KEEP, IMAGE_TOKENS, PREFERENCE_RE, PRIVATE_RE, SUMMARY_PROMPT, apiMessages, chatTokens, compactCut, projectNotes, summarize, summaryOf
+	from chat.memory import COMPACT_KEEP, IMAGE_TOKENS, PRIVATE_RE, SUMMARY_PROMPT, apiMessages, chatTokens, compactCut, summarize, summaryOf
 	from chat.providers import cliAnswer, cliCommand, cliError, cliModels, cliPrompt, endTree, openConsole
 	from core.config import AUTO_PRESET, CLI_INSTALL, CLI_LOGIN, CLI_PREAMBLE, CLI_SECONDS, CLI_SHAPES, COMMON_ARGS, CONV_DIR, DEFAULTS, EventQueue, FULL_GPU_ARGS, IMAGE_PATTERNS, KV_TYPES, LLAMA_DIR, LOCAL_MODEL, LOCAL_PROVIDER, LOW_VRAM_ARGS, MODEL_REPOS, MTP_ARGS, NO_MMPROJ, NO_WINDOW, OLD_LOCAL_MODEL, PRESETS, PROJECTS_PATH, SERVER_NAME, SETTINGS_PATH, SPLIT_RE, UI_FONT, loadSettings, saveSettings, validComponent, writeJson
 	from core.downloads import DOWNLOAD_ATTEMPTS, download, downloadOnce
