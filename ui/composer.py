@@ -408,6 +408,9 @@ class Composer:
 		self.bubbleFont: font.Font = font.Font(font=self.view.cget("font"))
 		self.view.tag_configure("user", justify="left", spacing1=4, spacing3=4)
 		self.view.tag_configure("assistant", lmargin1=10, lmargin2=10)
+		self.view.tag_configure("diffHead", foreground="#9bb8de", font=(UI_FONT, 9, "bold"), lmargin1=20, lmargin2=20, spacing1=6)
+		for name, color in (("diffAdd", "#98d9b3"), ("diffRemove", "#ffa8a8"), ("diffPlain", "#8a8f98")):
+			self.view.tag_configure(name, foreground=color, font=(MONO_FONT, 9), background="#17171d", lmargin1=24, lmargin2=24)
 		self.view.tag_configure("thinking", foreground="#8a8f98", font=(UI_FONT, 9, "italic"), lmargin1=20, lmargin2=20)
 		self.view.tag_configure("activityRow", foreground="#9bb8de", font=(UI_FONT, 9), spacing1=3, spacing3=5)
 		dotFont: font.Font = font.Font(root=self.view, font=(UI_FONT, 9))
@@ -995,6 +998,8 @@ class Composer:
 		if grouped:
 			self.activityMessages.append(message)
 			self.activityHeader(len(self.activityMessages) - 1, False)
+		for changed in message.get("diffs", []):
+			self.renderDiff(changed)
 		insertMarkdown(self.view, message["content"].strip(), "assistant")
 		previousCapture: str = ""
 		for index, url in enumerate(message.get("captures", [])):
@@ -1003,6 +1008,40 @@ class Composer:
 				previousCapture = url
 		if message.get("stats") and (not grouped or message["stats"].lower().startswith(("error", "stopped"))):
 			self.view.insert("end", message["stats"] + "\n", ("stats",))
+
+	def renderDiff(self, changed: str) -> None:
+		"""One edit in the transcript: a line per file with its added and removed line counts, then the changed lines in green and red."""
+		if self.view.get("end-2c") != "\n":
+			self.view.insert("end", "\n")
+		lines: list[str] = [line.rstrip("\r") for line in changed.split("\n")]
+		shown: int = 0
+		# A new file is compared with nothing, which the comparison writes as one removed empty line; a deleted file the other way round.
+		empty: str = ""
+		for index, line in enumerate(lines):
+			head: re.Match | None = re.fullmatch(r"(.+) \((create|delete|modify)\)", line) if line[:1] not in (" ", "+", "-", "@") else None
+			if head:
+				# Count up to the next file of the same edit.
+				body: list[str] = []
+				for following in lines[index + 1:]:
+					if following[:1] not in (" ", "+", "-", "@") and re.fullmatch(r".+ \((create|delete|modify)\)", following):
+						break
+					body.append(following)
+				empty = {"create": "-", "delete": "+", "modify": ""}[head[2]]
+				body = [item for item in body if item != empty or not empty]
+				added: int = sum(1 for item in body if item.startswith("+") and not item.startswith("+++ "))
+				removed: int = sum(1 for item in body if item.startswith("-") and not item.startswith("--- "))
+				self.view.insert("end", {"create": "Created ", "delete": "Deleted ", "modify": "Edited "}[head[2]] + head[1] + f"  (+{added} -{removed})\n", ("diffHead",))
+				shown = 0
+			elif line.startswith(("--- ", "+++ ")) or (empty and line == empty):
+				continue
+			else:
+				shown += 1
+				# ponytail: 80 lines per file in the chat, the rest counted. Add a full view when long edits need reading here.
+				if shown == 81:
+					self.view.insert("end", "... more changed lines not shown\n", ("diffPlain",))
+				if shown > 80:
+					continue
+				self.view.insert("end", line + "\n", ("diffAdd" if line.startswith("+") else "diffRemove" if line.startswith("-") else "diffPlain",))
 
 	def showPlan(self, message: dict) -> None:
 		"""Draw the reply's checklist, or redraw it in place when the model advances it. A new one goes above the reply's activity row."""

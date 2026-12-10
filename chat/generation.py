@@ -487,6 +487,8 @@ class ChatGeneration:
 		self.trajectory = {} if self.settings.get("save_trajectories") and model == LOCAL_MODEL else None
 		if self.trajectory is not None:
 			runtime["trajectory"] = self.trajectory
+		# ponytail: a diff past 60,000 characters is cut in the chat; the edit snapshot still holds the whole change.
+		runtime["changes"] = lambda text: self.events.put(("chat_delta", (conversation["id"], "changes", text[:60000])))
 		runtime["text_to_speech"] = lambda text, target: voice.speak(text, self.settings["speak_voice"], target, self.stopEvent)
 		runtime["schedule"] = lambda action, prompt, when, number: schedules.manage(self.chatPath(conversation["id"]).parent.name, action, prompt, when, number)
 		self.permissionButton.state(["disabled"])
@@ -1012,6 +1014,16 @@ class ChatGeneration:
 				self.view.configure(state="normal")
 				self.showPlan(reply)
 				self.view.configure(state="disabled")
+			return
+		if value[1] == "changes":
+			reply.setdefault("diffs", []).append(value[2])
+			if conversation is self.current:
+				atBottom: bool = self.view.yview()[1] >= 0.999
+				self.view.configure(state="normal")
+				self.renderDiff(value[2])
+				self.view.configure(state="disabled")
+				if atBottom:
+					self.view.yview_moveto(1.0)
 			return
 		if value[1] == "activity":
 			reply.setdefault("actions", []).append(value[2])

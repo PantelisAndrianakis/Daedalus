@@ -606,7 +606,7 @@ def _execute(call: dict, approve: Callable[[str, str], bool], stop: threading.Ev
 			raise Cancelled("Full access revoked.")
 		if name in ("write_file", "create_file", "edit_file", "apply_patch", "apply_diff", "delete_file", "move_file"):
 			from ._git import beforeEdit
-			from .coding._history import recordEdit
+			from .coding._history import capture, preview, recordEdit
 
 			checkpointInfo: str = ""
 			if name in ("write_file", "apply_patch", "apply_diff", "delete_file", "move_file") or name == "edit_file" and "\n" in args["old"] + args["new"]:
@@ -614,7 +614,13 @@ def _execute(call: dict, approve: Callable[[str, str], bool], stop: threading.Ev
 			with _editLock, recordEdit(paths, session, args.get("_before")) as snapshotId:
 				if stop.is_set() or (requiresFull and not fullAccess()):
 					raise Cancelled("Stopped.")
+				# The chat shows what each edit changed.
+				held: dict = capture(paths) if services and "changes" in services else {}
 				result: str = namespace["run"](path, args, stop, snapshots)
+				if held:
+					changed: str = preview(held, capture(paths))
+					if changed:
+						services["changes"](changed)
 			result += f"\nSnapshot {snapshotId}" + checkpointInfo
 		else:
 			result = namespace["run"](path, args, stop, snapshots)
