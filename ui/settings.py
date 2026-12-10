@@ -403,6 +403,7 @@ class SettingsPanel:
 		self.memoryView.tag_bind("link", "<Enter>", lambda event: self.memoryView.configure(cursor="hand2"))
 		self.memoryView.tag_bind("link", "<Leave>", lambda event: self.memoryView.configure(cursor="arrow"))
 		ttk.Button(memory, text="Refresh", style="Action.TButton", cursor="hand2", command=self.refreshMemory).grid(row=5, column=2, sticky="e", pady=8)
+		ttk.Button(memory, text="Purge all memories", style="Action.TButton", cursor="hand2", command=self.purgeMemory).grid(row=5, column=0, sticky="w", pady=8)
 		section(memory, 6, "Change a fact")
 		# Row id of the fact loaded into the field by its edit link, 0 while none is.
 		self.memoryEditing: int = 0
@@ -584,6 +585,22 @@ class SettingsPanel:
 					view.tag_bind(f"{word}{rowId}", "<Button-1>", action)
 				view.insert("end", "\n")
 		view.configure(state="disabled")
+
+	def purgeMemory(self) -> None:
+		if not self.prompt("Purge all memories", "Delete every saved fact, learned fact and wiki page of every project? This cannot be undone. Your chats are not deleted; they are indexed again so they can still be found.", "Purge"):
+			return
+		try:
+			recall.purge()
+		except sqlite3.Error as error:
+			self.memoryNote.configure(text=f"Cannot purge: {error}", fg="#e0a070")
+			return
+		# Chats may be told again what they were given before the purge.
+		self.recalled.clear()
+		self.editFact(0, "")
+		if self.settings["memory"]:
+			for conversation in self.conversations:
+				recall.quietly(recall.indexChat, conversation, self.chatPath(conversation["id"]).parent.name)
+		self.refreshMemory()
 
 	def editFact(self, rowId: int, text: str) -> None:
 		"""Load a fact into the field, or clear the field with rowId 0."""

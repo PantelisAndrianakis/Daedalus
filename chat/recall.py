@@ -438,6 +438,18 @@ def storeWiki(project: str, markdown: str) -> int:
 		PENDING.set()
 	return len(pages)
 
+def purge() -> None:
+	"""Forget everything: every fact, wiki page and indexed chat piece. The chats themselves are files and are not touched; indexing them again brings their pieces back."""
+	global _matrix
+	with LOCK:
+		db: sqlite3.Connection = connect()
+		db.execute("DELETE FROM memories")
+		db.execute("DELETE FROM chats")
+		# How many facts each wiki was written from: without it a new wiki would wait for facts that are gone.
+		db.execute("DELETE FROM meta WHERE name LIKE 'wiki:%'")
+		db.commit()
+		_matrix = None
+
 def deleteFact(rowId: int) -> None:
 	global _matrix
 	with LOCK:
