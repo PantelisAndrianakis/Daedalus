@@ -476,6 +476,8 @@ class ChatGeneration:
 		runtime: dict = {"sandbox": bool(self.settings.get("sandbox_shell")), "usage": usage, "team": team, "tool_caps": getattr(self, "toolCapabilities", {}).copy(), "local_roles": model == LOCAL_MODEL and self.settings.get("local_roles", True)}
 		reviewLock: threading.Lock = threading.Lock()
 		autonomous: bool = self.autonomous
+		planning: bool = self.planning
+		runtime["planning"] = planning
 		def fullAccess() -> bool:
 			return autonomous and self.autonomous and self.team is team and not self.stopEvent.is_set() and _desktop.fullAccess(desktop, conversation["id"])
 
@@ -504,6 +506,8 @@ class ChatGeneration:
 				self.events.put(("chat_done", (conversation["id"], {}, 0, f"Cannot save goal: {error}")))
 				return
 		systemPrompt: str = self.systemPrompt.get()
+		if planning:
+			systemPrompt += "\nPlan mode is on. Do not change anything: no file edits, no commands, no commits. Investigate with the reading tools until you understand the task and the code it touches, and ask the user when a choice is theirs. Then answer with the plan: numbered steps, each naming the files it changes and what changes, followed by how the result will be checked. The user reads the plan and decides whether to carry it out."
 		if fullAccess():
 			systemPrompt += "\nFull access is enabled. Use write_file for complete UTF-8 replacements with snapshots. When delegating development work requiring edits or commands, pass writable=true to spawn_agent or subagent. Keep research read-only."
 
@@ -528,7 +532,8 @@ class ChatGeneration:
 
 		def approve(name: str, detail: str) -> bool:
 			with reviewLock:
-				if self.team is not team or self.stopEvent.is_set():
+				# The executor already turns these down in plan mode; this holds for any caller that skips its services.
+				if self.team is not team or self.stopEvent.is_set() or (planning and name not in coding_tools.PLAN_TOOLS):
 					return False
 				return review(name, detail)
 

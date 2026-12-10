@@ -81,6 +81,8 @@ class Launcher(Theme, Dialogs, Sidebar, Composer, SettingsPanel, ConversationSto
 		self.stopEvent: threading.Event = threading.Event()
 		self.goal: Goal | None = None
 		self.goalArmed: bool = False
+		# Plan first: replies investigate and plan, with every changing tool switched off. Not kept across restarts.
+		self.planning: bool = False
 		self.chatBusy: bool = False
 		# The conversation the running reply belongs to; others can be viewed meanwhile.
 		self.busyChat: dict | None = None

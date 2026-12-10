@@ -53,7 +53,7 @@ Working with files
 Give an absolute path, or set a working folder on the project. Drop images, PDFs, DOCX or text files onto the chat to attach them.
 
 Below the transcript
-Context shows how full the local model's context is; click it for the numbers. Ask first or Autonomous sets whether actions need your approval. Goal keeps the agent working until the task is verified. Desktop lets it use windows."""
+Context shows how full the local model's context is; click it for the numbers. Ask first or Autonomous sets whether actions need your approval; Plan first makes the agent read and plan without changing anything. Goal keeps the agent working until the task is verified. Desktop lets it use windows."""
 
 class Composer:
 	def modelLabel(self, model: str) -> str:
@@ -723,6 +723,8 @@ class Composer:
 					self.suggestion = "/plugin " + command if command.startswith("install ") else "Explain the error and suggest a fix."
 				elif "installed " in content and "plugin" in content:
 					self.suggestion = "/plugins"
+				elif self.planning:
+					self.suggestion = "Carry out the plan."
 				elif any(action.startswith(("edit_file", "create_file", "apply_patch", "apply_diff", "replace_in_files")) for action in reply.get("actions", [])):
 					self.suggestion = "Review the changes and run the relevant tests."
 				elif "test" in content and "failed" in content:
@@ -1618,15 +1620,25 @@ class Composer:
 		# Changing the mode also takes back every "Always in this chat" answer given in the open chat.
 		if self.current:
 			self.alwaysAllowed.pop(self.current["id"], None)
-		if self.autonomous:
+		modes: list[str] = ["Ask first", "Plan first", "Autonomous"]
+		choice: int | None = self.popup(self.permissionButton.winfo_rootx(), self.permissionButton.winfo_rooty() + self.permissionButton.winfo_height(), modes, 1 if self.planning else 2 if self.autonomous else 0)
+		if choice is None:
+			return
+		# Plan first sits on top of the other two: reading tools still ask or not as before.
+		self.planning = choice == 1
+		if choice == 0:
 			self.autonomous = False
-		else:
+		elif choice == 2 and not self.autonomous:
 			model: str = self.chatModel.get()
 			disclosure: str = "" if model == LOCAL_MODEL else "\n\nThis provider can use its own tools and Daedalus tools. File contents, search results and command output can be sent to the cloud without further approval."
 			self.autonomous = self.prompt("Autonomous tools", f"Allow {model} and other selected providers to read and change files and run commands without asking?{disclosure}\n\nCommands run as you and can access other folders, credentials and the network. With Desktop Full control, all tool confirmations are skipped, including file deletion, plugin installation and MCP calls. Shell commands and native tools can act independently. This applies across chats, providers and restarts until you select Ask first. Cloud providers can receive your data.", "Enable") is not None
 
+
 		self.storeControl("autonomous", self.autonomous)
-		self.permissionButton.configure(text="Autonomous ▾" if self.autonomous else "Ask first ▾")
+		self.permissionButton.configure(text=self.permissionLabel())
+
+	def permissionLabel(self) -> str:
+		return "Plan first ▾" if self.planning else "Autonomous ▾" if self.autonomous else "Ask first ▾"
 
 	def showChatStatus(self, text: str, transient: bool = False) -> None:
 		if self.statusTimer is not None:

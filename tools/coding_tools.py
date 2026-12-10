@@ -145,6 +145,8 @@ def editsWorkspace(name: str, target: str, workspace: str) -> bool:
 
 # Ask first runs these without a review: they only read local files and change nothing. Git and SVN readers stay out, a repository can configure filters that run programs.
 READ_ONLY: set[str] = {"list_directory", "read_file", "read_range", "grep", "glob_files", "search_files", "project_map", "file_outline", "read_symbol", "find_references", "find_definition", "find_callers", "tool_search", "skills_list", "skill_view"}
+# What plan mode leaves usable: tools that look and ask, none that change files, run commands or reach other programs.
+PLAN_TOOLS: set[str] = READ_ONLY | {"ask_user", "update_plan", "web_search", "web_fetch", "search_memory", "context_usage", "semantic_search", "summarize_file", "read_pdf", "read_image", "subagent", "git_status", "git_diff", "git_log", "git_show", "git_blame", "git_file_history", "git_compare", "svn_status", "svn_diff", "svn_log", "svn_info", "svn_show", "svn_blame", "svn_compare"}
 # The media tools are always loaded: found only by name in the catalog, models asked for "a video" went reading files instead.
 CORE: set[str] = {"read_file", "list_directory", "search_files", "create_file", "edit_file", "run_command", "run_sandboxed", "tool_search", "ask_user", "generate_image", "generate_video", "update_plan"}
 CATALOG: str = ""
@@ -307,6 +309,9 @@ def execute(call: dict, approve: Callable[[str, str], bool], stop: threading.Eve
 
 def _execute(call: dict, approve: Callable[[str, str], bool], stop: threading.Event, snapshots: dict[Path, bytes], session: str = "", services: dict | None = None) -> str:
 	name: str = call["name"]
+	if services and services.get("planning") and name not in PLAN_TOOLS:
+		# A ValueError goes back to the model as a failed call, so it carries on planning instead of the reply ending.
+		raise ValueError("Plan mode is on: this tool can change things and is switched off. Investigate with the reading tools, then give your plan as the answer. The user decides whether to carry it out.")
 	if isinstance(name, str) and name in MCP:
 		# An MCP server's tool: its arguments follow the server's own schema, so none of the built-in argument handling below applies.
 		from . import _mcp

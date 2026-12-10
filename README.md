@@ -90,6 +90,8 @@ Every model Daedalus can use is listed in `models/models.json`, keyed by its Hug
 
 Daedalus can read replies aloud: switch on Settings, System, Read aloud and pick a voice. It uses the voices installed in Windows (espeak on Linux), so nothing is downloaded; Escape, a new message or the microphone stops the reading. The model can also speak or save narration as a WAV file with `text_to_speech`.
 
+The permission button above the message box has three modes. Ask first asks before a tool changes anything, Autonomous does not ask, and Plan first switches every changing tool off: the model reads the project and answers with a plan. Switch back to Ask first or Autonomous to have it carried out.
+
 When the model edits, creates, moves or deletes a file, the chat shows the change under the reply: the file with its added and removed line counts, then the changed lines in green and red.
 
 For a code review, right-click a project with a working folder and choose Review changes: uncommitted changes, the last commit or everything that differs from a branch. A new chat reports the problems it finds, with file and line, and changes nothing.

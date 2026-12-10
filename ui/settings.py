@@ -370,7 +370,7 @@ class SettingsPanel:
 			provider.set(LOCAL_PROVIDER if model == LOCAL_MODEL else model)
 			if self.desktop and self.desktop.target:
 				self.disableDesktop()
-			self.permissionButton.configure(text="Autonomous \u25be" if self.autonomous else "Ask first \u25be")
+			self.permissionButton.configure(text=self.permissionLabel())
 
 		def selectProvider(event: tk.Event) -> None:
 			model: str = provider.get()
