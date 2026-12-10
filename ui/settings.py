@@ -151,13 +151,20 @@ class SettingsPanel:
 		for wheel in ("<MouseWheel>", "<Button-4>", "<Button-5>"):
 			root.bind(wheel, scrollSettings, add="+")
 
-		navFont: font.Font = font.Font(root=root, font=(UI_FONT, 10))
+		# The list is drawn with the very font object it is measured with. Tk picks a fallback font per glyph and remembers it per font object, so a second object of the same family can pick a narrower gear than the one measured and the title shifts.
+		self.navFont: font.Font = font.Font(root=root, font=(UI_FONT, 10))
+		self.navLeads: dict[str, str] = {}
+		navFont: font.Font = self.navFont
+		style.configure("Section.TButton", font=navFont)
 		hair: int = max(1, navFont.measure("\u200a"))
-		for title, icon in (("Local model", "◇"), ("Server", "▤"), ("Generation", "✦"), ("Providers", "◎"), ("MCP", "⇄"), ("Memory", "❖"), ("Skills", "✎"), ("Schedule", "◷"), ("Gateway", "✉"), ("System", "⚙")):
+		for title, icon in (("Local model", "◇"), ("Server", "▤"), ("Generation", "✦"), ("Providers", "◎"), ("MCP", "⇄"), ("Memory", "❖"), ("Skills", "✎"), ("Schedule", "◷"), ("Gateway", "✉"), ("Language", "⚑"), ("System", "⚙")):
 			# The icons come from different fonts and differ in width, so each is centred in the same room with hair spaces and the titles start in one line.
 			room: int = max(0, 22 - navFont.measure(icon))
 			before: int = round(room / 2 / hair)
-			link: ttk.Button = ttk.Button(nav, text="\u200a" * before + icon + "\u200a" * (round(room / hair) - before) + "  " + title, width=17, style="Section.TButton", cursor="hand2", command=lambda name=title: selectPage(name))
+			lead: str = "\u200a" * before + icon + "\u200a" * (round(room / hair) - before) + "  "
+			link: ttk.Button = ttk.Button(nav, text=lead + lang.tr(title), width=17, style="Section.TButton", cursor="hand2", command=lambda name=title: selectPage(name))
+			# Kept so a language switch can write the entry again.
+			self.navLeads[title] = lead
 			link.pack(fill="x", pady=2)
 			links[title] = link
 			page: tk.Frame = tk.Frame(canvas, bg=WORKSPACE, padx=24, pady=16)
@@ -553,13 +560,13 @@ class SettingsPanel:
 		self.scheduleNote: tk.Label = tk.Label(schedule, text=lang.tr("When is one of: {0}. Local time, 24 hour clock.").format(schedules.FORMATS), bg=WORKSPACE, fg=MUTED, font=(UI_FONT, 9), wraplength=410, justify="left")
 		self.scheduleNote.grid(row=8, column=0, columnspan=3, sticky="w")
 
-		system: tk.Frame = pages["System"]
-		section(system, 0, "Language")
+		language: tk.Frame = pages["Language"]
+		section(language, 0, "Language")
 		# Name -> file name in media/lang. The texts are swapped in while the widgets are built, so a change shows after a restart.
 		self.languages: dict[str, str] = lang.names()
 		self.language: tk.StringVar = tk.StringVar(value=next((name for name, code in self.languages.items() if code == self.settings.get("language", "en")), "English"))
-		tk.Label(system, text="Language", bg=WORKSPACE, fg="#c8c8d0", anchor="w").grid(row=1, column=0, sticky="nw", padx=(0, 18), pady=5)
-		flags: tk.Frame = tk.Frame(system, bg=WORKSPACE)
+		tk.Label(language, text="Language", bg=WORKSPACE, fg="#c8c8d0", anchor="w").grid(row=1, column=0, sticky="nw", padx=(0, 18), pady=5)
+		flags: tk.Frame = tk.Frame(language, bg=WORKSPACE)
 		flags.grid(row=1, column=1, columnspan=2, sticky="w")
 		# Tk drops an image nothing refers to, so the flags are kept here.
 		self.flagImages: list[ImageTk.PhotoImage] = []
@@ -569,6 +576,12 @@ class SettingsPanel:
 			self.language.set(name)
 			for other, cell in cells.items():
 				cell.configure(highlightbackground="#aecaff" if other == name else WORKSPACE)
+			# The interface changes at once; the list entries are an icon and a title in one string, so they are written again here.
+			lang.switch(self.languages[name], self.root)
+			for title, lead in self.navLeads.items():
+				links[title].configure(text=lead + lang.tr(title))
+			if not self.chatBusy:
+				self.renderConversation()
 			self.saveFromUi()
 
 		for number, (name, code) in enumerate(self.languages.items()):
@@ -586,14 +599,15 @@ class SettingsPanel:
 			tk.Label(cell, text=lang.Raw(name), bg=WORKSPACE, fg="#c8c8d0", font=(UI_FONT, 8)).pack(padx=6, pady=(1, 4))
 			for part in (cell, *cell.winfo_children()):
 				part.bind("<Button-1>", lambda event, name=name: pickLanguage(name))
-		tk.Label(system, text="Applies the next time Daedalus starts.", bg=WORKSPACE, fg=MUTED, font=(UI_FONT, 8)).grid(row=2, column=1, columnspan=2, sticky="w")
-		section(system, 3, "Startup and updates")
-		toggle(system, 4, "Start the server when Daedalus opens", self.autoStart)
-		toggle(system, 5, "Update Daedalus automatically", self.autoUpdate)
-		toggle(system, 6, "Reopen last chat on startup", self.rememberChat)
-		section(system, 7, "Chat alignment")
+		tk.Label(language, text="A few texts change at the next start.", bg=WORKSPACE, fg=MUTED, font=(UI_FONT, 8)).grid(row=2, column=1, columnspan=2, sticky="w")
+		system: tk.Frame = pages["System"]
+		section(system, 0, "Startup and updates")
+		toggle(system, 1, "Start the server when Daedalus opens", self.autoStart)
+		toggle(system, 2, "Update Daedalus automatically", self.autoUpdate)
+		toggle(system, 3, "Reopen last chat on startup", self.rememberChat)
+		section(system, 4, "Chat alignment")
 		self.alignments: dict[str, tk.StringVar] = {}
-		for row, (role, label) in enumerate((("user", "Your messages"), ("assistant", "AI replies")), start=8):
+		for row, (role, label) in enumerate((("user", "Your messages"), ("assistant", "AI replies")), start=5):
 			value: str = self.settings.get(role + "_alignment", "Left")
 			if value not in ALIGNMENTS:
 				value = "Left"
@@ -601,24 +615,24 @@ class SettingsPanel:
 			field(system, row, label, self.alignments[role], tuple(ALIGNMENTS), True)
 			self.view.tag_configure(role, justify=ALIGNMENTS[value])
 
-		section(system, 10, "Read aloud")
+		section(system, 7, "Read aloud")
 		self.speakReplies: tk.BooleanVar = tk.BooleanVar(value=self.settings["speak_replies"])
 		self.speakVoice: tk.StringVar = tk.StringVar(value=self.settings["speak_voice"] or DEFAULT_VOICE)
-		toggle(system, 11, "Read replies aloud when they finish", self.speakReplies)
+		toggle(system, 8, "Read replies aloud when they finish", self.speakReplies)
 		# Filled by a "voices" event: listing the installed voices takes a moment.
-		self.voiceBox: ttk.Combobox = field(system, 12, "Voice", self.speakVoice, [DEFAULT_VOICE], True)
+		self.voiceBox: ttk.Combobox = field(system, 9, "Voice", self.speakVoice, [DEFAULT_VOICE], True)
 		self.voiceBox.grid_configure(columnspan=1)
 		self.voiceBox.bind("<<ComboboxSelected>>", lambda event: self.saveFromUi())
-		ttk.Button(system, text="Test", style="Action.TButton", cursor="hand2", command=self.testVoice).grid(row=12, column=2, padx=(8, 0), sticky="ew")
+		ttk.Button(system, text="Test", style="Action.TButton", cursor="hand2", command=self.testVoice).grid(row=9, column=2, padx=(8, 0), sticky="ew")
 		self.voiceNote: tk.Label = tk.Label(system, text=lang.tr("Uses the voices installed in {0}. Code blocks are named, not read. Escape, a new message or the microphone stops the reading.").format((lang.tr("Windows; add more, and other languages, in Windows Settings, Time and language, Speech") if IS_WINDOWS else lang.tr("espeak"))), bg=WORKSPACE, fg=MUTED, font=(UI_FONT, 9), wraplength=410, justify="left")
-		self.voiceNote.grid(row=13, column=1, columnspan=2, sticky="w")
+		self.voiceNote.grid(row=10, column=1, columnspan=2, sticky="w")
 		threading.Thread(target=lambda: self.events.put(("voices", voice.voices())), daemon=True).start()
-		section(system, 14, "Hardware")
+		section(system, 11, "Hardware")
 		self.systemLabel: ttk.Label = ttk.Label(system, text="Detecting...", background=WORKSPACE, foreground=MUTED, wraplength=470)
-		self.systemLabel.grid(row=15, column=0, columnspan=3, sticky="ew")
-		section(system, 16, "Server log")
+		self.systemLabel.grid(row=12, column=0, columnspan=3, sticky="ew")
+		section(system, 13, "Server log")
 		self.log: tk.Text = tk.Text(system, wrap="word", font=(MONO_FONT, 9), width=1, height=14, bg=PANEL, fg=MUTED, insertbackground=TEXT, bd=0, padx=12, pady=10)
-		self.log.grid(row=17, column=0, columnspan=3, sticky="ew")
+		self.log.grid(row=14, column=0, columnspan=3, sticky="ew")
 		if _logs.warning:
 			self.write(_logs.warning)
 		for errorMessage in coding_tools.ERRORS:

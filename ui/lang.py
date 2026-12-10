@@ -44,16 +44,20 @@ def tr(text: str) -> str:
 	core: str = text.strip()
 	return text.replace(core, TABLE[core], 1) if core in TABLE else text
 
-def install(code: str) -> None:
-	"""Switch the interface to one language. Called once, before any widget is built."""
-	if code == "en":
-		return
-	try:
-		TABLE.update(read(code))
-	except (OSError, UnicodeDecodeError):
-		return
+def load(code: str) -> None:
+	"""Fill the table with one language; English, or a file that cannot be read, leaves it empty."""
+	TABLE.clear()
+	if code != "en":
+		try:
+			TABLE.update(read(code))
+		except (OSError, UnicodeDecodeError):
+			pass
 	TABLE.pop("lang.name", None)
-	# ponytail: one hook where tkinter turns widget options into Tcl, so every text= and label= is translated without a tr() at each of several hundred call sites. Text put together from pieces, text inserted into the chat and combobox values do not pass here and stay English; wrap those in tr() where it matters.
+
+def install(code: str) -> None:
+	"""Choose the language and hook the translation in. Called once, before any widget is built."""
+	load(code)
+	# ponytail: one hook where tkinter turns widget options into Tcl, so every text= and label= is translated without a tr() at each of several hundred call sites. Text put together from pieces, text inserted into the chat and combobox values do not pass here; those are wrapped in tr() where they are written.
 	options = tk.Misc._options
 	title = tk.Wm.wm_title
 
@@ -63,6 +67,9 @@ def install(code: str) -> None:
 			merged = dict(merged)
 			for key in ("text", "label"):
 				if type(merged.get(key)) is str:
+					if key == "text":
+						# The English is kept on the widget, so switch() can show it in another language later.
+						self.langText = merged[key]
 					merged[key] = tr(merged[key])
 		return options(self, merged)
 
@@ -71,6 +78,21 @@ def install(code: str) -> None:
 
 	tk.Misc._options = translatedOptions
 	tk.Wm.wm_title = tk.Wm.title = translatedTitle
+
+def switch(code: str, root: tk.Misc) -> None:
+	"""Change the language while the app runs: every widget that shows a text is given its English again, which the hook turns into the new language. ponytail: menus already built, text drawn on a canvas and messages with values filled in keep the old language until they are next written; rebuild those too if it matters."""
+	load(code)
+	waiting: list[tk.Misc] = [root]
+	while waiting:
+		widget: tk.Misc = waiting.pop()
+		waiting.extend(widget.winfo_children())
+		text: str | None = getattr(widget, "langText", None)
+		if text is not None:
+			try:
+				widget.configure(text=text)
+			except tk.TclError:
+				# A canvas or menu: the text belonged to one of its items, not to the widget.
+				pass
 
 if __name__ == "__main__":
 	# Self-check: every language file has exactly the keys of en.txt, and no translation is empty.

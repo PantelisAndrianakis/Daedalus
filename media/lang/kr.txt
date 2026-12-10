@@ -359,7 +359,7 @@ Use an https URL. Plain http is accepted for localhost only.=https URL을 사용
 Enter the full path of an existing program, or an https URL.=기존 프로그램의 전체 경로 또는 https URL을 입력하세요.
 Invalid saved model entry.=저장된 모델 항목이 잘못되었습니다.
 Language=언어
-Applies the next time Daedalus starts.=Daedalus를 다음에 시작할 때 적용됩니다.
+A few texts change at the next start.=일부 텍스트는 다음 시작 시 바뀝니다.
 
 # Sidebar
 Time includes tools and approval waits. Regenerated responses count separately.=시간에는 도구 및 승인 대기 시간이 포함됩니다. 다시 생성한 응답은 따로 계산됩니다.

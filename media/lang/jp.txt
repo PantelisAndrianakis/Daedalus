@@ -359,7 +359,7 @@ Use an https URL. Plain http is accepted for localhost only.=https の URL を�
 Enter the full path of an existing program, or an https URL.=既存のプログラムのフルパス、または https の URL を入力してください。
 Invalid saved model entry.=保存されたモデルの項目が無効です。
 Language=言語
-Applies the next time Daedalus starts.=次回 Daedalus を起動したときに適用されます。
+A few texts change at the next start.=一部のテキストは次回起動時に切り替わります。
 
 # Sidebar
 Time includes tools and approval waits. Regenerated responses count separately.=時間にはツールと承認待ちが含まれます。再生成した応答は別に数えられます。

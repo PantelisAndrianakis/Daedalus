@@ -359,7 +359,7 @@ Use an https URL. Plain http is accepted for localhost only.=请使用 https URL
 Enter the full path of an existing program, or an https URL.=请输入现有程序的完整路径，或 https URL。
 Invalid saved model entry.=已保存的模型条目无效。
 Language=语言
-Applies the next time Daedalus starts.=下次启动 Daedalus 时生效。
+A few texts change at the next start.=少数文本将在下次启动时更改。
 
 # Sidebar
 Time includes tools and approval waits. Regenerated responses count separately.=时间包含工具和等待审批的时间。重新生成的回复单独计数。

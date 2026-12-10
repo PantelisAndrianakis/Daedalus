@@ -359,7 +359,7 @@ Use an https URL. Plain http is accepted for localhost only.=Use uma URL https. 
 Enter the full path of an existing program, or an https URL.=Informe o caminho completo de um programa existente ou uma URL https.
 Invalid saved model entry.=Entrada de modelo salvo inválida.
 Language=Idioma
-Applies the next time Daedalus starts.=Vale a partir da próxima inicialização do Daedalus.
+A few texts change at the next start.=Alguns textos mudam na próxima inicialização.
 
 # Sidebar
 Time includes tools and approval waits. Regenerated responses count separately.=O tempo inclui ferramentas e esperas por aprovação. Respostas regeneradas contam separadamente.
