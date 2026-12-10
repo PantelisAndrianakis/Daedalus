@@ -211,7 +211,13 @@ class Launcher(Theme, Dialogs, Sidebar, Composer, SettingsPanel, ConversationSto
 		threading.Thread(target=verifyPlugins, daemon=True).start()
 		self.detect()
 		if self.settings["auto_update"]:
-			threading.Thread(target=checkForUpdate, args=(HERE, self.events), daemon=True).start()
+			def askUpdate(sha: str) -> bool:
+				# The check runs on its own thread; the question is shown by the window's thread and the answer comes back through a queue.
+				answer: queue.Queue = queue.Queue()
+				self.events.put(("update_ask", (sha, answer)))
+				return answer.get()
+
+			threading.Thread(target=checkForUpdate, args=(HERE, self.events, askUpdate), daemon=True).start()
 
 	def maintainLogs(self) -> None:
 		_logs.maintain()
@@ -400,6 +406,8 @@ class Launcher(Theme, Dialogs, Sidebar, Composer, SettingsPanel, ConversationSto
 			elif kind == "recap":
 				self.showChatStatus("")
 				self.prompt(lang.tr("Recap: {0}").format(value[0]), value[1])
+			elif kind == "update_ask":
+				value[1].put(bool(self.prompt(lang.tr("Update Daedalus"), lang.tr("A newer version of Daedalus is available ({0}). Install it now?\n\nFiles of Daedalus that you changed yourself are replaced; the old ones are kept in the backup folder. The update is used after a restart.").format(value[0][:7]), "Update")))
 			elif kind == "gateway_status":
 				self.gatewayNote.configure(text=value)
 			elif kind == "remote_test":

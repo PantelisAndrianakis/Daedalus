@@ -6,6 +6,7 @@ import os
 import shutil
 import urllib.request
 import zipfile
+from collections.abc import Callable
 
 from core.config import EventQueue, HERE
 
@@ -83,8 +84,8 @@ def installRevision(archive: bytes, sha: str, root: str) -> list[str]:
 		f.write("\n".join([sha, *sorted(files)]))
 	return changed
 
-def checkForUpdate(root: str, log: EventQueue) -> None:
-	"""At launch: install the newest revision if there is one. Offline or no repo is one quiet log line, never a popup."""
+def checkForUpdate(root: str, log: EventQueue, confirm: Callable[[str], bool] | None = None) -> None:
+	"""At launch: install the newest revision if there is one, after confirm(sha) says yes when a confirm is given. Offline or no repo is one quiet log line, never a popup."""
 	if os.path.isdir(os.path.join(root, ".git")) or os.path.exists(os.path.join(root, "update.lock")):
 		log.put(("log", "Update check skipped: development folder (.git or update.lock present)"))
 		return
@@ -98,6 +99,10 @@ def checkForUpdate(root: str, log: EventQueue) -> None:
 		return
 	if sha == localRevision(root):
 		log.put(("log", f"Daedalus is up to date ({sha[:7]})"))
+		return
+	# Asked before anything is downloaded or written: an update replaces files the user may have changed.
+	if confirm is not None and not confirm(sha):
+		log.put(("log", f"Update to {sha[:7]} skipped: declined at launch"))
 		return
 	try:
 		changed: list[str] = installRevision(revisionZip(sha), sha, root)

@@ -722,3 +722,5 @@ Could not save checkpoint. Check disk space and permissions.=Could not save chec
 {0} (about {1} GB, {2})={0} (about {1} GB, {2})
 stable-diffusion.cpp (about 1 GB)=stable-diffusion.cpp (about 1 GB)
 stable-diffusion.cpp (about 50 MB)=stable-diffusion.cpp (about 50 MB)
+Update Daedalus=Update Daedalus
+A newer version of Daedalus is available ({0}). Install it now?\n\nFiles of Daedalus that you changed yourself are replaced; the old ones are kept in the backup folder. The update is used after a restart.=A newer version of Daedalus is available ({0}). Install it now?\n\nFiles of Daedalus that you changed yourself are replaced; the old ones are kept in the backup folder. The update is used after a restart.
