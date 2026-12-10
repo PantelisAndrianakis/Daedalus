@@ -1,6 +1,7 @@
 """Record the default microphone with the platform's own audio tools and transcribe it with faster-whisper, an optional package."""
 import ctypes
 import os
+import re
 import shutil
 import signal
 import subprocess
@@ -9,7 +10,7 @@ import threading
 from collections.abc import Callable
 from pathlib import Path
 
-from core.config import HERE, IS_WINDOWS, mediaModels, sizeLabel
+from core.config import HERE, IS_WINDOWS, NO_WINDOW, mediaModels, sizeLabel
 from core.downloads import hubDownload, pipInstall
 
 INSTALL_HINT: str = "Voice input needs faster-whisper. Run: python -m pip install faster-whisper"
@@ -142,3 +143,68 @@ def _spoken(path: Path, language: str | None) -> tuple[str, str]:
 	"""Text and detected language code; the caller holds _lock."""
 	result: tuple = _model.transcribe(str(path), vad_filter=True, beam_size=5, language=language)
 	return " ".join(segment.text.strip() for segment in result[0]).strip(), result[1].language
+
+# Speaking uses the voices of the operating system, so it needs no download: Windows speech through PowerShell, espeak on Linux.
+# ponytail: system voices, robotic next to a neural model. Add a "voice" kind to models.json when one is wanted.
+SPEAK_HINT: str = "Reading aloud needs espeak-ng. Install it with your package manager."
+# The text arrives on standard input and the voice and file by environment, so nothing needs quoting.
+_SPEAK: str = "[Console]::InputEncoding = [Text.Encoding]::UTF8; Add-Type -AssemblyName System.Speech; $s = New-Object System.Speech.Synthesis.SpeechSynthesizer; if ($env:DAEDALUS_VOICE) { $s.SelectVoice($env:DAEDALUS_VOICE) }; if ($env:DAEDALUS_WAV) { $s.SetOutputToWaveFile($env:DAEDALUS_WAV) }; $s.Speak([Console]::In.ReadToEnd()); $s.Dispose()"
+_VOICES: str = "Add-Type -AssemblyName System.Speech; (New-Object System.Speech.Synthesis.SpeechSynthesizer).GetInstalledVoices() | ForEach-Object { $_.VoiceInfo.Name }"
+SPEAK_LIMIT: int = 6000
+_speaker: subprocess.Popen | None = None
+
+def speakCommand() -> list[str] | None:
+	if IS_WINDOWS:
+		return ["powershell", "-NoProfile", "-NonInteractive", "-Command", _SPEAK]
+	path: str | None = shutil.which("espeak-ng") or shutil.which("espeak")
+	return [path, "--stdin"] if path else None
+
+def voices() -> list[str]:
+	"""Names of the installed Windows voices. Linux reads with the espeak default."""
+	if not IS_WINDOWS:
+		return []
+	try:
+		return [line.strip() for line in subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", _VOICES], capture_output=True, text=True, timeout=30, creationflags=NO_WINDOW).stdout.splitlines() if line.strip()]
+	except (OSError, subprocess.SubprocessError):
+		return []
+
+def speechText(text: str) -> str:
+	"""A reply as it should be read out: code blocks named instead of spelled, links by their words, markdown signs dropped."""
+	text = re.sub(r"```.*?(?:```|$)", " Code block. ", text, flags=re.S)
+	text = re.sub(r"!?\[([^\]]*)\]\([^)]*\)", r"\1", text)
+	text = re.sub(r"https?://\S+", "link", text)
+	text = re.sub(r"[*_#`>|~]+", " ", text)
+	return " ".join(text.split())[:SPEAK_LIMIT]
+
+def hush() -> None:
+	"""Stop what is being read out, if anything."""
+	global _speaker
+	if _speaker is not None and _speaker.poll() is None:
+		_speaker.kill()
+	_speaker = None
+
+def speak(text: str, voice: str = "", target: Path | None = None, stop: threading.Event | None = None) -> None:
+	"""Read text out and return at once; with target, write it to that WAV file instead and return when it is written."""
+	global _speaker
+	command: list[str] | None = speakCommand()
+	if command is None:
+		raise ValueError(SPEAK_HINT)
+	text = speechText(text)
+	if not text:
+		raise ValueError("There is nothing to read out.")
+	environment: dict[str, str] = {**os.environ, "DAEDALUS_VOICE": voice, "DAEDALUS_WAV": str(target or "")}
+	if not IS_WINDOWS:
+		command += (["-v", voice] if voice else []) + (["-w", str(target)] if target else [])
+	process: subprocess.Popen = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE if target else subprocess.DEVNULL, env=environment, creationflags=NO_WINDOW)
+	process.stdin.write(text.encode("utf-8"))
+	process.stdin.close()
+	if target is None:
+		hush()
+		_speaker = process
+		return
+	while process.poll() is None:
+		if stop is not None and stop.wait(0.1):
+			process.kill()
+			raise ValueError("Stopped.")
+	if process.returncode or not target.is_file():
+		raise ValueError("The speech could not be written: " + (process.stderr.read().decode("utf-8", "replace").strip()[:300] or "the voice gave no sound."))

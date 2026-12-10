@@ -21,13 +21,14 @@ from tools import _desktop, _logs, _notify, _plugin_turn, coding_tools
 from tools._goal import Goal
 from tools._vcs import guidance, repository
 from tools.agents._team import Team
-from core import mediagen
+from core import mediagen, voice
 from tools.media import _video
 from core import server as localServer
 from core.system import SYSTEM
 
 from chat.usage import Usage
 from chat.conversations import nowIso
+from chat import schedules
 from chat import recall
 from chat.memory import PRIVATE_RE, apiMessages, chatTokens, compactCut, summarize
 from chat.providers import cliAnswer, cliCommand, cliError, cliPrompt, endTree
@@ -442,6 +443,7 @@ class ChatGeneration:
 	def generate(self, saved: dict | None = None) -> None:
 		"""Stream a reply to the current conversation in a worker thread."""
 		_logs.record("daedalus", "Chat generation started")
+		voice.hush()
 		self.chatBusy = True
 		self.chatStarted = time.monotonic()
 		self.liveChars = 0
@@ -476,6 +478,8 @@ class ChatGeneration:
 		# Resolved per call so a chat moved to another project mid-run writes to its current project.
 		if self.settings.get("memory"):
 			runtime["remember"] = lambda fact, forget: recall.remember(self.chatPath(conversation["id"]).parent.name, conversation["id"], fact, forget)
+		runtime["text_to_speech"] = lambda text, target: voice.speak(text, self.settings["speak_voice"], target, self.stopEvent)
+		runtime["schedule"] = lambda action, prompt, when, number: schedules.manage(self.chatPath(conversation["id"]).parent.name, action, prompt, when, number)
 		self.permissionButton.state(["disabled"])
 		self.modelPicker.state(["disabled"])
 		self.chatModelBox.state(["disabled"])
@@ -1065,6 +1069,11 @@ class ChatGeneration:
 				reply["content"] = str(value[3])
 		conversation["updated"] = nowIso()
 		self.saveConversation(conversation)
+		if self.settings.get("speak_replies") and not value[3] and not self.stopEvent.is_set() and reply["content"]:
+			try:
+				voice.speak(reply["content"], self.settings["speak_voice"])
+			except (OSError, ValueError) as error:
+				_logs.record("daedalus", "Cannot read the reply aloud", error)
 		if not value[3] and not self.stopEvent.is_set() and self.settings.get("memory") and not self.memoryBusy and reply["content"] and self.proc and self.proc.poll() is None:
 			self.memoryBusy = True
 			learnChat: str = conversation["id"]

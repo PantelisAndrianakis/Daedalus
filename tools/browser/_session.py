@@ -7,7 +7,7 @@ from pathlib import Path
 from queue import Queue
 from urllib.parse import SplitResult, urlsplit
 
-from playwright.sync_api import Browser, ConsoleMessage, Page, Playwright, Request, Response, sync_playwright
+from playwright.sync_api import Browser, ConsoleMessage, Dialog, Page, Playwright, Request, Response, sync_playwright
 
 from ..coding_tools import Cancelled
 from ..system._sensitive import redact
@@ -28,6 +28,17 @@ def _worker(queue: Queue) -> None:
 
 	def message(event: ConsoleMessage) -> None:
 		console.append(event.type + ": " + redact(event.text))
+
+	# How the page's alert, confirm and prompt boxes are answered: dismissed until browser_dialog says otherwise. Each one is reported with the result of the action that raised it.
+	dialogs: deque[str] = deque()
+	answer: dict = {"accept": False, "text": ""}
+
+	def dialog(event: Dialog) -> None:
+		dialogs.append(f"Page {event.type} box: \"{redact(event.message)[:300]}\" was " + ("accepted." if answer["accept"] else "dismissed. Use browser_dialog to accept the next one, then repeat the action."))
+		if answer["accept"]:
+			event.accept(answer["text"])
+		else:
+			event.dismiss()
 
 	def response(event: Response) -> None:
 		request: Request = event.request
@@ -60,9 +71,12 @@ def _worker(queue: Queue) -> None:
 						page.on("console", message)
 						page.on("response", response)
 						page.on("requestfailed", failed)
+						page.on("dialog", dialog)
 
 					console.clear()
 					network.clear()
+					dialogs.clear()
+					answer.update(accept=False, text="")
 					page.goto(args["url"], wait_until="domcontentloaded", timeout=15000)
 					output: str = "Opened " + _origin(page.url)
 				elif page is None or page.is_closed():
@@ -144,6 +158,11 @@ def _worker(queue: Queue) -> None:
 
 						return controls.join('\n') + '\n' + document.body.innerText.slice(0, 5000);
 					}""")
+				elif name == "browser_dialog":
+					if args["action"] not in ("accept", "dismiss"):
+						raise ValueError("Use accept or dismiss.")
+					answer.update(accept=args["action"] == "accept", text=args.get("text", ""))
+					output = "Page boxes will be " + ("accepted" if answer["accept"] else "dismissed") + " from now on, until the next browser_open."
 				elif name == "browser_click":
 					page.locator("css=" + args["selector"]).click()
 					output = "Clicked."
@@ -168,6 +187,11 @@ def _worker(queue: Queue) -> None:
 					events: deque[str] = console if name == "browser_console" else network
 					output = "\n".join(events) or "No events."
 
+				if dialogs:
+					# A box raised by a click can arrive a moment after it.
+					page.wait_for_timeout(50)
+					output += "\n" + "\n".join(dialogs)
+					dialogs.clear()
 				if stop.is_set():
 					raise Cancelled("Stopped.")
 				result.set_result(output)

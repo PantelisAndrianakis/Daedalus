@@ -84,6 +84,8 @@ class Composer:
 		"""First click records the microphone, the second transcribes the clip into the message box."""
 		if self.transcribing:
 			return
+		# The microphone would record a reply that is being read out.
+		voice.hush()
 		if self.recorder is not None:
 			self.finishDictation()
 			return

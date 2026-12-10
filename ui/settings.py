@@ -18,7 +18,7 @@ from tools import _logs, _mcp, coding_tools
 from core import mediagen, voice
 from core import server as localServer
 
-from chat import recall
+from chat import recall, schedules
 from chat.providers import cliModels
 from core.config import CLI_INSTALL, CLI_LOGIN, CLI_SHAPES, DEFAULTS, HERE, IS_WINDOWS, KV_TYPES, LOCAL_MODEL, LOCAL_PROVIDER, MEDIA_MODELS, mediaModels, sizeLabel, MODEL_REPOS, NO_MMPROJ, PRESETS, UI_FONT, saveSettings, writeJson
 from core.models import ensureModel, isMmproj, lookupModel, missingModel, modelChoices, parseRepo, repoFiles, safeFiles, splitParts
@@ -28,6 +28,11 @@ from core.system import SYSTEM, describeSystem, detectSystem, recommendPreset
 from ui.theme import MONO_FONT, MUTED, PANEL, SHELL, TEXT, WORKSPACE, roundedPanel
 
 ALIGNMENTS: dict[str, str] = {"Left": "left", "Middle": "center", "Right": "right"}
+
+# How the Schedule page names a task that runs outside every project.
+NO_PROJECT: str = "No project"
+# The voice picker's name for whichever voice the system uses when none is chosen.
+DEFAULT_VOICE: str = "System default"
 
 class SettingsPanel:
 	def buildSettings(self, root: tk.Tk, style: ttk.Style, notebook: ttk.Notebook, chatTab: ttk.Frame, settingsTab: ttk.Frame) -> None:
@@ -70,6 +75,12 @@ class SettingsPanel:
 		links: dict[str, ttk.Button] = {}
 		form: int = canvas.create_window(0, 0, anchor="nw")
 
+		def fitNotes(page: tk.Frame) -> None:
+			"""Explanations wrap at the width the page has, so a wide window shows each on one line. Field titles, which are narrower, keep their own width."""
+			for child in page.winfo_children():
+				if child.winfo_class() in ("Label", "TLabel") and int(str(child.cget("wraplength")) or 0) >= 300:
+					child.configure(wraplength=max(300, page.winfo_width() - child.winfo_x() - 30))
+
 		def updateScroll(event: tk.Event | None = None) -> None:
 			if event and event.widget is canvas:
 				canvas.itemconfigure(form, width=event.width)
@@ -96,6 +107,8 @@ class SettingsPanel:
 
 			if name == "Memory":
 				self.refreshMemory()
+			if name == "Schedule":
+				self.refreshSchedules()
 			canvas.itemconfigure(form, window=pages[name])
 			updateScroll()
 			canvas.yview_moveto(0)
@@ -112,13 +125,14 @@ class SettingsPanel:
 		for wheel in ("<MouseWheel>", "<Button-4>", "<Button-5>"):
 			root.bind(wheel, scrollSettings, add="+")
 
-		for title, icon in (("Local model", "◇"), ("Server", "▤"), ("Generation", "✦"), ("Providers", "◎"), ("MCP", "⇄"), ("Memory", "❖"), ("System", "⚙")):
+		for title, icon in (("Local model", "◇"), ("Server", "▤"), ("Generation", "✦"), ("Providers", "◎"), ("MCP", "⇄"), ("Memory", "❖"), ("Schedule", "◷"), ("System", "⚙")):
 			link: ttk.Button = ttk.Button(nav, text=f"{icon}    {title}", width=17, style="Section.TButton", cursor="hand2", command=lambda name=title: selectPage(name))
 			link.pack(fill="x", pady=2)
 			links[title] = link
 			page: tk.Frame = tk.Frame(canvas, bg=WORKSPACE, padx=24, pady=6)
 			page.columnconfigure(1, weight=1)
 			page.bind("<Configure>", updateScroll)
+			page.bind("<Configure>", lambda event, page=page: fitNotes(page), add="+")
 			pages[title] = page
 
 		def section(parent: tk.Frame, row: int, title: str) -> None:
@@ -416,6 +430,26 @@ class SettingsPanel:
 		self.memoryNote: tk.Label = tk.Label(memory, text="Click edit beside a fact to change its wording.", bg=WORKSPACE, fg=MUTED, font=(UI_FONT, 9), wraplength=410, justify="left")
 		self.memoryNote.grid(row=9, column=0, columnspan=3, sticky="w")
 
+		schedule: tk.Frame = pages["Schedule"]
+		section(schedule, 0, "Scheduled tasks")
+		tk.Label(schedule, text="A scheduled task is a request that sends itself, each run in a new chat of its project. It runs while Daedalus is open, once the window is idle and the message box is empty; a run missed while it was closed is made up once at the next start. The model can also schedule tasks when asked, with your approval.", bg=WORKSPACE, fg=MUTED, font=(UI_FONT, 9), wraplength=410, justify="left").grid(row=1, column=0, columnspan=3, sticky="w")
+		self.scheduleView: tk.Text = tk.Text(schedule, height=12, wrap="word", bg=PANEL, fg=TEXT, font=(UI_FONT, 10), relief="flat", bd=0, padx=12, pady=10, highlightthickness=0, cursor="arrow", state="disabled")
+		self.scheduleView.grid(row=2, column=0, columnspan=3, sticky="ew", pady=(8, 0))
+		self.scheduleView.tag_configure("muted", foreground=MUTED)
+		self.scheduleView.tag_configure("link", foreground="#aecaff")
+		self.scheduleView.tag_bind("link", "<Enter>", lambda event: self.scheduleView.configure(cursor="hand2"))
+		self.scheduleView.tag_bind("link", "<Leave>", lambda event: self.scheduleView.configure(cursor="arrow"))
+		section(schedule, 3, "Add a task")
+		self.schedulePrompt: tk.StringVar = tk.StringVar()
+		self.scheduleWhen: tk.StringVar = tk.StringVar()
+		self.scheduleProject: tk.StringVar = tk.StringVar(value=NO_PROJECT)
+		field(schedule, 4, "Request to send", self.schedulePrompt)
+		field(schedule, 5, "When", self.scheduleWhen)
+		self.scheduleProjects: ttk.Combobox = field(schedule, 6, "Project", self.scheduleProject, [NO_PROJECT], True)
+		ttk.Button(schedule, text="Add task", style="Apply.TButton", cursor="hand2", command=self.addSchedule).grid(row=7, column=2, sticky="e", pady=8)
+		self.scheduleNote: tk.Label = tk.Label(schedule, text="When is one of: " + schedules.FORMATS + ". Local time, 24 hour clock.", bg=WORKSPACE, fg=MUTED, font=(UI_FONT, 9), wraplength=410, justify="left")
+		self.scheduleNote.grid(row=8, column=0, columnspan=3, sticky="w")
+
 		system: tk.Frame = pages["System"]
 		section(system, 0, "Startup and updates")
 		toggle(system, 1, "Start the server when Daedalus opens", self.autoStart)
@@ -431,12 +465,24 @@ class SettingsPanel:
 			field(system, row, label, self.alignments[role], tuple(ALIGNMENTS), True)
 			self.view.tag_configure(role, justify=ALIGNMENTS[value])
 
-		section(system, 7, "Hardware")
+		section(system, 7, "Read aloud")
+		self.speakReplies: tk.BooleanVar = tk.BooleanVar(value=self.settings["speak_replies"])
+		self.speakVoice: tk.StringVar = tk.StringVar(value=self.settings["speak_voice"] or DEFAULT_VOICE)
+		toggle(system, 8, "Read replies aloud when they finish", self.speakReplies)
+		# Filled by a "voices" event: listing the installed voices takes a moment.
+		self.voiceBox: ttk.Combobox = field(system, 9, "Voice", self.speakVoice, [DEFAULT_VOICE], True)
+		self.voiceBox.grid_configure(columnspan=1)
+		self.voiceBox.bind("<<ComboboxSelected>>", lambda event: self.saveFromUi())
+		ttk.Button(system, text="Test", style="Action.TButton", cursor="hand2", command=self.testVoice).grid(row=9, column=2, padx=(8, 0), sticky="ew")
+		self.voiceNote: tk.Label = tk.Label(system, text="Uses the voices installed in " + ("Windows; add more, and other languages, in Windows Settings, Time and language, Speech" if IS_WINDOWS else "espeak") + ". Code blocks are named, not read. Escape, a new message or the microphone stops the reading.", bg=WORKSPACE, fg=MUTED, font=(UI_FONT, 9), wraplength=410, justify="left")
+		self.voiceNote.grid(row=10, column=1, columnspan=2, sticky="w")
+		threading.Thread(target=lambda: self.events.put(("voices", voice.voices())), daemon=True).start()
+		section(system, 11, "Hardware")
 		self.systemLabel: ttk.Label = ttk.Label(system, text="Detecting...", background=WORKSPACE, foreground=MUTED, wraplength=470)
-		self.systemLabel.grid(row=8, column=0, columnspan=3, sticky="ew")
-		section(system, 9, "Server log")
+		self.systemLabel.grid(row=12, column=0, columnspan=3, sticky="ew")
+		section(system, 13, "Server log")
 		self.log: tk.Text = tk.Text(system, wrap="word", font=(MONO_FONT, 9), width=1, height=14, bg=PANEL, fg=MUTED, insertbackground=TEXT, bd=0, padx=12, pady=10)
-		self.log.grid(row=10, column=0, columnspan=3, sticky="ew")
+		self.log.grid(row=14, column=0, columnspan=3, sticky="ew")
 		if _logs.warning:
 			self.write(_logs.warning)
 		for errorMessage in coding_tools.ERRORS:
@@ -550,6 +596,52 @@ class SettingsPanel:
 			box["values"] = mediagen.choices(kind)
 		self.refreshMediaNotes()
 		return True
+
+	def testVoice(self) -> None:
+		try:
+			voice.speak("This is how Daedalus reads a reply aloud.", "" if self.speakVoice.get() == DEFAULT_VOICE else self.speakVoice.get())
+		except (OSError, ValueError) as error:
+			self.voiceNote.configure(text=str(error), fg="#e0a070")
+
+	def refreshSchedules(self) -> None:
+		"""List the scheduled tasks, each with its pause or resume and delete links, and the projects a new one can run in."""
+		self.scheduleProjects["values"] = [NO_PROJECT, *self.projects]
+		view: tk.Text = self.scheduleView
+		view.configure(state="normal")
+		view.delete("1.0", "end")
+		items: list[dict] = schedules.load()
+		if not items:
+			view.insert("end", "No scheduled tasks.", "muted")
+		for item in items:
+			number: int = item["id"]
+			view.insert("end", f"{item['when']}  ")
+			view.insert("end", ("paused" if item["paused"] else "next " + item["next"].replace("T", " ")[:16]) + ", " + (item["project"] if item["project"] in self.projects else NO_PROJECT).lower(), "muted")
+			# One tag per link, so the click knows its task.
+			for word in ("resume" if item["paused"] else "pause", "delete"):
+				view.insert("end", "  ")
+				view.insert("end", word, ("link", f"{word}{number}"))
+				view.tag_bind(f"{word}{number}", "<Button-1>", lambda event, number=number, word=word: self.changeSchedule(number, word))
+			view.insert("end", "\n" + " ".join(item["prompt"].split())[:300] + "\n\n")
+		view.configure(state="disabled")
+
+	def addSchedule(self) -> None:
+		project: str = self.scheduleProject.get()
+		try:
+			schedules.add("" if project == NO_PROJECT else project, self.schedulePrompt.get(), self.scheduleWhen.get())
+		except (ValueError, OSError) as error:
+			self.scheduleNote.configure(text=str(error), fg="#e0a070")
+			return
+		self.schedulePrompt.set("")
+		self.scheduleWhen.set("")
+		self.scheduleNote.configure(text="Added. When is one of: " + schedules.FORMATS + ".", fg=MUTED)
+		self.refreshSchedules()
+
+	def changeSchedule(self, number: int, word: str) -> None:
+		try:
+			schedules.change(number, "remove" if word == "delete" else word)
+		except (ValueError, OSError) as error:
+			self.scheduleNote.configure(text=str(error), fg="#e0a070")
+		self.refreshSchedules()
 
 	def refreshMemory(self) -> None:
 		"""Show what long-term memory holds: per project its wiki pages, then its saved and learned facts."""
@@ -953,6 +1045,8 @@ class SettingsPanel:
 			"load_vision": self.loadVision.get(),
 			"local_roles": self.localRoles.get(),
 			"listen_model": self.listenModel.get(),
+			"speak_replies": self.speakReplies.get(),
+			"speak_voice": "" if self.speakVoice.get() == DEFAULT_VOICE else self.speakVoice.get(),
 			"image_model": self.mediaModel["image"].get(),
 			"video_model": self.mediaModel["video"].get(),
 		}

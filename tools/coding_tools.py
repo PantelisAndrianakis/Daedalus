@@ -443,6 +443,8 @@ def _execute(call: dict, approve: Callable[[str, str], bool], stop: threading.Ev
 		detail += f"\n\nMake a {args.get('seconds', 3)} second video" + (f", {args['width']}x{args['height']}" if "width" in args and "height" in args else "") + (f", starting from {args['image']}" if args.get("image") else "") + (f", to the sound of {args['sound']}" if args.get("sound") else "") + (f", redrawing {args.get('strength', 30)}% of {args['video']}" if args.get("video") else "") + (f" inside the box {args['region']}" if args.get("region") else "") + ", on this computer. This takes several minutes and the local chat model is unloaded meanwhile:\n" + args["prompt"]
 	elif name == "create_tool":
 		detail = f"Create the tool {args['name']}" + (" (replacing your earlier version)" if args.get("replace") else "") + f"\n\nSaved as tools/custom/{args['name']}.py, it runs inside Daedalus with your account permissions in this and every later chat until you delete that file.\n\n" + args["code"]
+	elif name == "execute_code":
+		detail = "Run this Python script inside Daedalus, with your account's permissions. Each tool it calls still asks as usual.\n\n" + args["code"]
 	elif name != "list_directory":
 		detail += "\n\n" + json.dumps(args, ensure_ascii=False, indent=2)
 
@@ -526,6 +528,9 @@ def _execute(call: dict, approve: Callable[[str, str], bool], stop: threading.Ev
 			return execute({"name": tool, "arguments": json.dumps(parameters)}, approve, stop, snapshots, session, services)
 		args["_research"] = research
 
+	if name == "execute_code":
+		args["_tool"] = lambda tool, parameters: execute({"name": tool, "arguments": json.dumps(parameters)}, approve, stop, snapshots, session, services)
+
 	if name in ("style_check", "continuity_check") and services:
 		args["_review"] = services.get("subagent")
 
@@ -535,7 +540,7 @@ def _execute(call: dict, approve: Callable[[str, str], bool], stop: threading.Ev
 
 	if name in ("spawn_agent", "subagent") and args.get("writable"):
 		args["_worker"] = services["worker"]
-	if name in ("read_image", "subagent", "ask_user", "generate_image", "generate_video", "join_videos", "extract_frame", "update_plan"):
+	if name in ("read_image", "subagent", "ask_user", "generate_image", "generate_video", "join_videos", "extract_frame", "update_plan", "text_to_speech"):
 		if not services or name not in services:
 			raise ValueError("This action requires an active chat.")
 		args["_service"] = services[name]
@@ -585,7 +590,7 @@ def _execute(call: dict, approve: Callable[[str, str], bool], stop: threading.Ev
 	if group == "coding":
 		args["_approve"] = approve
 		args["_changed"] = []
-	if name in ("context_usage", "search_memory", "remember") or group == "agents":
+	if name in ("context_usage", "search_memory", "remember", "schedule_task") or group == "agents":
 		if not services:
 			raise ValueError("An active chat is required.")
 		args["_services"] = services

@@ -7,6 +7,7 @@ import sys
 import threading
 import time
 import tkinter as tk
+from datetime import datetime
 from collections.abc import Callable
 from pathlib import Path
 from tkinter import ttk
@@ -19,16 +20,17 @@ from tools.agents._team import Team
 from chat.attachments import AttachmentControls
 from chat.conversations import ConversationStore, chatTitle, loadConversations
 from chat.generation import ChatGeneration
-from chat import recall
+from chat import recall, schedules
 from chat.providers import ProviderControls
 from ui.glow import Glow
 from core.embedder import Embedder
+from core import voice
 from core.config import AUTO_PRESET, EventQueue, HERE, IS_WINDOWS, SETTINGS_PATH, UI_FONT, loadSettings
 from core.server import ServerControls, serverReady, setPort
 from core.updater import checkForUpdate
 from ui.composer import Composer
 from ui.dialogs import Dialogs
-from ui.settings import SettingsPanel
+from ui.settings import DEFAULT_VOICE, SettingsPanel
 from ui.sidebar import Sidebar
 from ui.theme import EDGE, MUTED, PANEL, SHELL, TEXT, Theme, roundedPanel
 
@@ -157,6 +159,9 @@ class Launcher(Theme, Dialogs, Sidebar, Composer, SettingsPanel, ConversationSto
 		root.protocol("WM_DELETE_WINDOW", self.close)
 		root.after(100, self.pump)
 		root.after(60000, self.maintainLogs)
+		root.after(20000, self.runSchedules)
+		# Escape stops a reply that is being read out.
+		root.bind("<Escape>", lambda event: voice.hush(), add="+")
 		last: str = self.settings["last_chat"] if self.rememberChat.get() else ""
 		self.refreshList()
 		if isinstance(last, str) and last and self.chatList.exists("chat:" + last):
@@ -192,6 +197,25 @@ class Launcher(Theme, Dialogs, Sidebar, Composer, SettingsPanel, ConversationSto
 			self.showChatStatus(_logs.warning)
 		self.refreshAges()
 		self.root.after(60000, self.maintainLogs)
+
+	def runSchedules(self) -> None:
+		"""Send the scheduled request that is due, in a new chat of its project."""
+		self.root.after(30000, self.runSchedules)
+		# ponytail: a due request waits for an idle window and an empty message box, then the window switches to its new chat. Run it behind the open chat if that gets in the way.
+		if self.chatBusy or self.pendingSend or self.readingDrop or self.pendingImages or self.pendingDocuments or self.input.get("1.0", "end-1c").strip() or self.root.grab_current():
+			return
+		try:
+			item: dict | None = schedules.takeDue(datetime.now())
+		except OSError as error:
+			_logs.failure("daedalus", "Cannot read scheduled tasks", error)
+			return
+		if item is None:
+			return
+		_logs.record("daedalus", f"Scheduled task {item['id']} started")
+		# A project deleted since the task was made leaves its runs without a project.
+		self.newChat(item["project"] if item["project"] in self.projects else "")
+		self.current["title"] = "Scheduled: " + chatTitle(item["prompt"])
+		self.sendText(item["prompt"])
 
 	def pump(self) -> None:
 		if self.closing:
@@ -263,6 +287,8 @@ class Launcher(Theme, Dialogs, Sidebar, Composer, SettingsPanel, ConversationSto
 						self.renderConversation()
 			elif kind == "llama_tag":
 				self.llamaTag.set(str(value))
+			elif kind == "voices":
+				self.voiceBox["values"] = [DEFAULT_VOICE, *value]
 			elif kind == "model_lookup":
 				self.onModelLookup(value)
 			elif kind == "mcp_test":
@@ -325,6 +351,7 @@ class Launcher(Theme, Dialogs, Sidebar, Composer, SettingsPanel, ConversationSto
 
 		if self.closing:
 			return
+		voice.hush()
 		if self.desktop and self.desktop.revoked.is_set():
 			self.settings["desktop_full"] = False
 		self.closing = True

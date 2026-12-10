@@ -107,6 +107,9 @@ DEFAULTS: dict = {
 	"extra_args": "",
 	# faster-whisper model for the mic button; see voice.LISTEN_MODELS.
 	"listen_model": "base",
+	# Read each finished reply out with the system voice named here ("" is the system default).
+	"speak_replies": False,
+	"speak_voice": "",
 	# Model for generate_image; see mediagen.choices("image").
 	"image_model": "Auto (MOSS-Image when it fits)",
 	# Model for generate_video; see mediagen.choices("video").
