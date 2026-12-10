@@ -374,6 +374,9 @@ class Launcher(Theme, Dialogs, Sidebar, Composer, SettingsPanel, ConversationSto
 				self.llamaTag.set(str(value))
 			elif kind == "gateway":
 				self.onGateway(value[0], value[1])
+			elif kind == "recap":
+				self.showChatStatus("")
+				self.prompt("Recap: " + value[0], value[1])
 			elif kind == "gateway_status":
 				self.gatewayNote.configure(text=value)
 			elif kind == "remote_test":

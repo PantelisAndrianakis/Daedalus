@@ -102,9 +102,11 @@ When the model edits, creates, moves or deletes a file, the chat shows the chang
 
 For a code review, right-click a project with a working folder and choose Review changes: uncommitted changes, the last commit or everything that differs from a branch. A new chat reports the problems it finds, with file and line, and changes nothing.
 
+Coming back to a long chat, right-click it and choose Recap: the local model says what was asked, what was done and what is still open. The chat is not changed.
+
 To try another direction without losing a chat, right-click it and choose Fork: a copy opens in the same project and the original stays as it is.
 
-For fine-tuning, Daedalus can keep its runs as training data. Settings, Generation, Training data records every finished local reply as one line of `projects/trajectories/<year>-<month>.jsonl`: system prompt, request, each tool call with its result and the answer, in the chat-completions shape with the offered `tools`. Chats you already have export from the right-click menu, Export, as plain request and reply turns.
+For fine-tuning, Daedalus can keep its runs as training data. Settings, Generation, Training data records every finished local reply as one line of `projects/trajectories/<year>-<month>.jsonl`: system prompt, request, each tool call with its result and the answer, in the chat-completions shape with the offered `tools`. Chats you already have export from the right-click menu, Export: pick JSON Lines for training data (plain request and reply turns) or Markdown for a document to read.
 
 Each project with a working folder has a task board: right-click the project and choose Task board. Cards sit in the columns todo, doing, blocked, review and done; move them with the arrows or let the model run the board with the `kanban` tool while it works. The board and `task_list` show the same tasks.
 

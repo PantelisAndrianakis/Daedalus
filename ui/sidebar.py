@@ -4,6 +4,7 @@ import json
 import os
 import shutil
 import sqlite3
+import threading
 import tkinter as tk
 from collections import Counter
 from datetime import datetime
@@ -15,6 +16,7 @@ from tools import _board, _notify, _plugin_ui
 from chat.conversations import nowIso
 from chat import recall, trajectories
 from core.config import CONV_DIR, UI_FONT, validComponent, writeJson
+from core.server import postJson, serverReady
 from ui.theme import EDGE, MUTED, PANEL, SHELL, TEXT, roundedPanel
 
 def chatAge(conversation: dict) -> str:
@@ -575,15 +577,40 @@ class Sidebar:
 	def exportTraining(self, row: str) -> None:
 		"""Write the chat, or every chat of the project, to a JSONL file of user and assistant turns."""
 		members: set[str] = {item[5:] for item in self.chatList.get_children(row)} if row.startswith("group:") else {row[5:]}
-		chosen: str = filedialog.asksaveasfilename(parent=self.root, title="Export", defaultextension=".jsonl", initialfile="daedalus-chats.jsonl", filetypes=[("JSON Lines", "*.jsonl")])
+		chosen: str = filedialog.asksaveasfilename(parent=self.root, title="Export", defaultextension=".md", initialfile="daedalus-chats.md", filetypes=[("Markdown, to read", "*.md"), ("JSON Lines, for training", "*.jsonl")])
 		if not chosen:
 			return
+		chats: list[dict] = [chat for chat in self.conversations if chat["id"] in members]
+		training: bool = chosen.lower().endswith(".jsonl")
 		try:
-			written: int = trajectories.export([chat for chat in self.conversations if chat["id"] in members], Path(chosen))
+			written: int = trajectories.export(chats, Path(chosen)) if training else trajectories.markdown(chats, Path(chosen))
 		except OSError as error:
 			self.prompt("Export", f"Cannot write the file: {error}")
 			return
-		self.prompt("Export", f"Wrote {written} chat" + ("" if written == 1 else "s") + f" to {chosen}. Each line holds one chat's requests and replies; stopped and failed replies are left out. Saved chats keep no tool calls: switch on Settings, Generation, Training data to record those from now on.")
+		self.prompt("Export", f"Wrote {written} chat" + ("" if written == 1 else "s") + f" to {chosen}." + (" Each line holds one chat's requests and replies; stopped and failed replies are left out. Saved chats keep no tool calls: switch on Settings, Generation, Training data to record those from now on." if training else ""))
+
+	def recapChat(self) -> None:
+		"""Ask the local model what the open chat has been about and show the answer; the chat itself is not changed."""
+		if self.current is None or not self.current["messages"]:
+			return
+		if self.chatBusy:
+			self.showChatStatus("Wait for the reply to finish, then ask for the recap.", transient=True)
+			return
+		if not serverReady():
+			self.prompt("Recap", "The recap is written by the local model, which is not running. Press Start in Settings.")
+			return
+		title: str = self.current["title"]
+		request: list[dict] = trajectories.recapRequest(self.current)
+		self.showChatStatus("Writing the recap...")
+
+		def work() -> None:
+			try:
+				text: str = (postJson("/v1/chat/completions", {"messages": request, "max_tokens": 1500}, 300)["choices"][0]["message"]["content"] or "").strip() or "The model gave no recap."
+			except (OSError, ValueError, KeyError, IndexError, TypeError) as error:
+				text = f"The recap failed: {error}"
+			self.events.put(("recap", (title, text)))
+
+		threading.Thread(target=work, daemon=True).start()
 
 	def onChatMenu(self, event: tk.Event) -> None:
 		row: str = self.chatList.identify_row(event.y)
@@ -600,7 +627,7 @@ class Sidebar:
 				labels.append("Task board")
 				labels.append("Review changes")
 		else:
-			labels = ["Rename", "Fork", "Move to...", "Statistics", "Export", "Delete"]
+			labels = ["Rename", "Fork", "Recap", "Move to...", "Statistics", "Export", "Delete"]
 		choice: int | None = self.popup(event.x_root, event.y_root, labels)
 		if choice is None:
 			return
@@ -628,6 +655,8 @@ class Sidebar:
 			self.renameChat()
 		elif action == "Fork":
 			self.forkChat()
+		elif action == "Recap":
+			self.recapChat()
 		elif action == "Move to...":
 			destinations: list[str] = [*self.projects, ""]
 			index: int | None = self.popup(event.x_root, event.y_root, [name or "Ungrouped" for name in destinations])
