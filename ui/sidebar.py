@@ -26,9 +26,10 @@ def chatAge(conversation: dict) -> str:
 		elapsed: int = int((datetime.now() - datetime.fromisoformat(conversation["updated"])).total_seconds())
 	except (KeyError, ValueError, TypeError):
 		return ""
-	for seconds, unit in ((2592000, "mo"), (86400, "d"), (3600, "h"), (60, "m"), (1, "s")):
+	# Each unit is a whole text with its number, so a language can put the unit where it belongs.
+	for seconds, unit in ((2592000, "{0}mo"), (86400, "{0}d"), (3600, "{0}h"), (60, "{0}m"), (1, "{0}s")):
 		if elapsed >= seconds:
-			return f"{elapsed // seconds}{unit}"
+			return lang.tr(unit).format(elapsed // seconds)
 	return ""
 
 class Sidebar:
@@ -108,7 +109,7 @@ class Sidebar:
 		self.dragScroll: str | None = None
 		self.dragging: bool = False
 		self.chatList.tag_configure("unread", foreground="#89b8ff")
-		self.chatList.column("age", width=44, minwidth=44, stretch=False, anchor="e")
+		self.chatList.column("age", width=52, minwidth=52, stretch=False, anchor="e")
 		self.chatList.pack(fill="both", expand=True)
 		self.chatList.bind("<<TreeviewSelect>>", self.onSelectChat)
 		self.chatList.bind("<Button-3>", self.onChatMenu)
@@ -471,11 +472,11 @@ class Sidebar:
 		seconds: float = round(counts["seconds"], 1)
 		minutes, seconds = divmod(seconds, 60)
 		hours, minutes = divmod(int(minutes), 60)
-		duration: str = f"{seconds:.1f} s"
+		duration: str = lang.tr("{0} s").format(f"{seconds:.1f}")
 		if minutes or hours:
-			duration = f"{minutes} min " + duration
+			duration = lang.tr("{0} min").format(minutes) + " " + duration
 		if hours:
-			duration = f"{hours} h " + duration
+			duration = lang.tr("{0} h").format(hours) + " " + duration
 
 		window = self.dialog("Project statistics" if group else "Conversation statistics")
 		ttk.Label(window, text=title, foreground=MUTED, wraplength=380).pack(anchor="w", padx=22)

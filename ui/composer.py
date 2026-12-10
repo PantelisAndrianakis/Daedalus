@@ -1198,19 +1198,20 @@ class Composer:
 			self.view.tag_add(tag, position, position + "+1c")
 			position = self.view.index(position + "+1c")
 			# ponytail: tokens are estimated at four characters each, since no provider reports a count mid-stream; the exact count shows when the reply ends.
-			self.view.insert(position, " {}   {}{}{}\n".format(doing, (f"{seconds // 60}m {seconds % 60}s" if seconds >= 60 else f"{seconds}s"), (lang.tr("  ·  ~{0:,} tokens").format(self.liveChars // 4) if self.liveChars >= 4 else ""), ("  ▼" if expanded else "  ▶")), ("activityRow", tag))
+			self.view.insert(position, " {}   {}{}{}\n".format(doing, (lang.tr("{0}m").format(seconds // 60) + " " + lang.tr("{0}s").format(seconds % 60) if seconds >= 60 else lang.tr("{0}s").format(seconds)), (lang.tr("  ·  ~{0:,} tokens").format(self.liveChars // 4) if self.liveChars >= 4 else ""), ("  ▼" if expanded else "  ▶")), ("activityRow", tag))
 			return
 		label: str = lang.tr("Thinking & activity" if self.showThinking.get() else "Tool activity")
 		count: int = len(message.get("actions", []))
 		parts: list[str] = [label]
 		if count:
-			parts.append(f"{count} event" if count == 1 else f"{count} events")
+			parts.append(lang.tr("{0} event" if count == 1 else "{0} events").format(count))
 		if self.chatBusy and message is self.busyChat["messages"][-1]:
 			parts.append(lang.tr("Working..."))
 		else:
 			duration = re.search(r"(\d+(?:\.\d+)? s)$", message.get("stats", ""))
 			if duration:
-				parts.append(duration[1])
+				# The stats line is stored in English; only the unit is swapped here.
+				parts.append(lang.tr("{0} s").format(duration[1][:-2]))
 		arrow: str = "\u25bc" if expanded else "\u25b6"
 		self.view.insert(position, arrow + "  " + "  \u00b7  ".join(parts) + "\n", ("activityRow", tag))
 

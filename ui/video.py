@@ -24,7 +24,7 @@ class Player(tk.Toplevel):
 		self._label.pack(fill="both", expand=True)
 		self._button = ttk.Button(self, text="Pause", command=self.toggle)
 		self._button.pack(side="left", padx=8, pady=8)
-		self._clock = ttk.Label(self, text="0.0 s")
+		self._clock = ttk.Label(self, text=lang.tr("{0} s").format("0.0"))
 		self._clock.pack(side="right", padx=8)
 		self._slider = ttk.Scale(self, state="disabled")
 		self._slider.pack(fill="x", expand=True, padx=8, pady=10)
@@ -139,7 +139,7 @@ class Player(tk.Toplevel):
 			self._image = ImageTk.PhotoImage(Image.frombytes("RGB", (800, 450), item), master=self)
 			self._label.configure(image=self._image)
 			self._slider.set(self._position)
-			self._clock.configure(text=f"{self._position:.1f} / {float(self._slider['to']):.1f} s")
+			self._clock.configure(text=lang.tr("{0} / {1} s").format(f"{self._position:.1f}", f"{float(self._slider['to']):.1f}"))
 			self._position += 0.05
 		else:
 			self._playing = False
