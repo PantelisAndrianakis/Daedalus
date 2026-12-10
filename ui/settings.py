@@ -603,7 +603,7 @@ class SettingsPanel:
 		system: tk.Frame = pages["System"]
 		section(system, 0, "Startup and updates")
 		toggle(system, 1, "Start the server when Daedalus opens", self.autoStart)
-		toggle(system, 2, "Update Daedalus automatically", self.autoUpdate)
+		toggle(system, 2, "Check for updates when Daedalus starts", self.autoUpdate)
 		toggle(system, 3, "Reopen last chat on startup", self.rememberChat)
 		section(system, 4, "Chat alignment")
 		self.alignments: dict[str, tk.StringVar] = {}

@@ -12,12 +12,6 @@ The local server targets NVIDIA GPUs. Git, Blender, ffmpeg and the provider comm
 
 At launch Daedalus checks GitHub for a newer version and asks before it installs one. Replaced files are kept in the `backup` folder. Turn the check off under Settings, System.
 
-The interface comes in twelve languages:
-
-<img src="media/lang/en.png" width="20" alt=""> English &nbsp; <img src="media/lang/cn.png" width="20" alt=""> 中文 &nbsp; <img src="media/lang/de.png" width="20" alt=""> Deutsch &nbsp; <img src="media/lang/el.png" width="20" alt=""> Ελληνικά &nbsp; <img src="media/lang/es.png" width="20" alt=""> Español &nbsp; <img src="media/lang/fr.png" width="20" alt=""> Français<br><img src="media/lang/it.png" width="20" alt=""> Italiano &nbsp; <img src="media/lang/jp.png" width="20" alt=""> 日本語 &nbsp; <img src="media/lang/kr.png" width="20" alt=""> 한국어 &nbsp; <img src="media/lang/nl.png" width="20" alt=""> Nederlands &nbsp; <img src="media/lang/pt.png" width="20" alt=""> Português &nbsp; <img src="media/lang/ru.png" width="20" alt=""> Русский
-
-Pick one under Settings, Language; the interface changes at once, and a few texts such as menus follow at the next start. Each language is one text file in `media/lang` with its flag beside it, a line per piece of interface text, so a wording can be corrected or a language added by editing a file. Names of models, voices and repositories, what the model writes and the names of its tool steps stay as they are.
-
 ## Choose a model
 
 - **Local** - Enter a Hugging Face repository, choose **List files**, pick a GGUF model and an optional vision projector, then **Download**. Change it later under **Settings > Local model**, where **Add model** also accepts a direct GGUF link.
@@ -131,3 +125,13 @@ Scheduled tasks send a request by themselves: once at a time, after a wait, or o
 Long-term memory is on by default. Settings, Memory holds the switch and shows each project's wiki and facts. Every chat is indexed in `projects/memory.db`. With each request Daedalus sends the project's saved facts and whatever earlier chats, learned facts and wiki pages match it, found by words and by meaning; with a cloud provider selected that text goes to the provider. After each reply the local model notes up to three lasting facts and, as they add up, writes a short wiki per project. Learned facts gain trust when they are found again and fade when they are not. Meaning search uses Qwen3-Embedding 0.6B (640 MB, downloaded once), run by a second llama.cpp server on the CPU in about 1 GB of RAM; without it recall works by words alone.
 
 Memory also learns how you work. What it learns about you (how you want answers, your tools, your standing rules) goes out in every project. A correction you make becomes a rule of its project at once, and Regenerate lowers the trust of what the rejected reply was built on. A new fact replaces the learned ones it contradicts. When a step fails and another then works, the lesson is kept, and a later failure that looks the same gets that lesson handed back with the error. Each chat gets a short record of what was asked, done and left open, and a new chat in the project is told where the last one stood. All of this is written by the local model after a reply, so it needs the local model running; Settings, Memory shows and edits everything.
+
+## Languages
+
+The interface comes in twelve languages:
+
+<p align="center">
+<img src="media/lang/en.png" width="20" alt=""> English &nbsp; <img src="media/lang/cn.png" width="20" alt=""> 中文 &nbsp; <img src="media/lang/de.png" width="20" alt=""> Deutsch &nbsp; <img src="media/lang/el.png" width="20" alt=""> Ελληνικά &nbsp; <img src="media/lang/es.png" width="20" alt=""> Español &nbsp; <img src="media/lang/fr.png" width="20" alt=""> Français<br><img src="media/lang/it.png" width="20" alt=""> Italiano &nbsp; <img src="media/lang/jp.png" width="20" alt=""> 日本語 &nbsp; <img src="media/lang/kr.png" width="20" alt=""> 한국어 &nbsp; <img src="media/lang/nl.png" width="20" alt=""> Nederlands &nbsp; <img src="media/lang/pt.png" width="20" alt=""> Português &nbsp; <img src="media/lang/ru.png" width="20" alt=""> Русский
+</p>
+
+Pick one under Settings, Language; the interface changes at once, and a few texts such as menus follow at the next start. Each language is one text file in `media/lang` with its flag beside it, a line per piece of interface text, so a wording can be corrected or a language added by editing a file. Names of models, voices and repositories, what the model writes and the names of its tool steps stay as they are.
