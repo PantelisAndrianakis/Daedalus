@@ -2,7 +2,7 @@
 
 Daedalus is a **coding agent harness** for Windows and Linux. Run GGUF models locally with llama.cpp, or use Claude, Codex and Gemini through their command-line tools. The agent inspects projects, edits files, runs tests and manages Git history. You approve each action or let it work on its own.
 
-![Daedalus chat with the Plugins sidebar entry, model picker and Goal and Desktop controls](media/screenshot.png)
+<p align="center"><img src="media/screenshot.png" alt="Daedalus chat with the Plugins sidebar entry, model picker and Goal and Desktop controls"></p>
 
 ## Start
 
@@ -51,11 +51,11 @@ More in the [tools guide](tools/README.md), the [coding and recovery guide](tool
 
 An image can start from a pasted or saved picture. A video can be any length (made in 5 second parts joined into one file), start from an image, continue from the last frame of another video, get its picture made for a sound or music file, or redraw a video; the last two need MiniMax H3. Give a region (x,y,width,height) to correct only that box of an image or video, such as a hand or a face; the rest stays exactly as it was. `join_videos` puts videos end to end and `extract_frame` saves a frame as an image. The chat model is unloaded while media is made. Results are saved in `generated/`; select a video's first frame to play it. `convert_file` changes image, video and audio formats, the last two with ffmpeg. The microphone button installs faster-whisper and a 145 MB speech model on first use.
 
-![Daedalus waxing feathers at his workbench by candlelight, among gears and sketches, drawn by generate_image with MOSS-Image uncensored](media/daedalus-workshop.jpg)
+<p align="center"><img src="media/daedalus-workshop.jpg" alt="Daedalus waxing feathers at his workbench by candlelight, among gears and sketches, drawn by generate_image with MOSS-Image uncensored"></p>
 
 *Drawn by `generate_image` with MOSS-Image uncensored, 1024x768 in about a minute on an RTX 3090 Ti.*
 
-[![Daedalus flying on feathered wings over the Aegean islands at sunrise, a video made by generate_video with MiniMax H3 uncensored](media/daedalus-flying.webp)](media/daedalus-flying.mp4)
+<p align="center"><a href="media/daedalus-flying.mp4"><img src="media/daedalus-flying.webp" alt="Daedalus flying on feathered wings over the Aegean islands at sunrise, a video made by generate_video with MiniMax H3 uncensored"></a></p>
 
 *Filmed by `generate_video` with MiniMax H3 uncensored, 5 seconds at 864x480 with sound in about five minutes on an RTX 3090 Ti. Select it for the MP4 with sound.*
 
