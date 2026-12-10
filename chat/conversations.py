@@ -15,6 +15,7 @@ from chat.usage import legacyUsage
 from chat import recall
 from chat.memory import PRIVATE_RE
 from core.config import CONV_DIR, PROJECTS_PATH, validComponent, writeJson
+from ui import lang
 
 # Chat images (attachments, screenshots, generated pictures, video frames) are PNG data URLs in memory.
 # On disk each one is a file in the folder "<chat id>.images" beside the chat, and the chat's JSON holds "file:<name>" in its place.
@@ -219,14 +220,14 @@ def loadConversations(projects: dict[str, list[str]]) -> list[dict]:
 def chatTitle(text: str) -> str:
 	text = " ".join(text.split())
 	if not text:
-		return "Image review"
+		return lang.tr("Image review")
 	text = re.sub(r"(?i)^(?:(?:please|can you|could you|would you|i want you to|help me|i need you to|/plugin)\s+)+", "", text)
 	text = re.sub(r"(?i)https?://github\.com/[\w.-]+/([\w.-]+)\S*", lambda match: match[1].rstrip(".").removesuffix(".git"), text)
 	text = re.sub(r"(?i)https?://([^/?#\s]+)\S*", r"\1", text)
 	text = re.sub(r"(?i)(?:[a-z]:[\\/]|/)(?:[^/\\\s]+[/\\])+([^/\\\s]+)", r"\1", text)
 	text = re.split(r"[!?;]|\.\s|,\s+(?:and|then)\b", text, maxsplit=1)[0].strip(" .#/-")
 	if not text or PRIVATE_RE.search(text):
-		return "Chat request"
+		return lang.tr("Chat request")
 	words: list[str] = text.split()[:6]
 	while len(words) > 1 and (len(" ".join(words)) > 30 or words[-1].lower() in ("the", "a", "an", "and", "to", "for", "in", "with", "of", "on")):
 		words.pop()

@@ -4,6 +4,7 @@ import threading
 from collections.abc import Callable
 
 from .coding_tools import Cancelled
+from ui import lang
 
 class Goal:
 	def __init__(self, session: str, objective: str, stop: threading.Event, save: Callable[[dict], None], saved: dict | None = None):
@@ -30,7 +31,7 @@ class Goal:
 	def gate(self) -> None:
 		while True:
 			if self.reason or self.stop.is_set() or self.answer:
-				raise Cancelled(self.reason or "Goal stopped.")
+				raise Cancelled(self.reason or lang.tr("Goal stopped."))
 			if not self.paused.is_set():
 				return
 			self.stop.wait(0.1)
@@ -48,7 +49,7 @@ class Goal:
 	def idle(self, text: str) -> None:
 		self.noAction += 1
 		if self.noAction >= 3:
-			self.reason = "Goal stopped after three replies without tool calls. " + text[:500]
+			self.reason = lang.tr("Goal stopped after three replies without tool calls.") + " " + text[:500]
 			raise Cancelled(self.reason)
 
 	def history(self, messages: list[dict], budget: int) -> list[dict]:
@@ -120,7 +121,7 @@ class Goal:
 			self.failed = call.copy() if name != "tool_search" else None
 			self.failures += 1
 			if self.failures >= 3:
-				self.reason = "Goal stopped after three consecutive failed actions."
+				self.reason = lang.tr("Goal stopped after three consecutive failed actions.")
 			return
 
 		self.failed = None

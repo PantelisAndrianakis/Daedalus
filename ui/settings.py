@@ -708,7 +708,7 @@ class SettingsPanel:
 		self.media[parseRepo(repo)[0]] = {"type": kind, "name": name, **found}
 		if not self.saveModelList():
 			return
-		self.addNote.configure(text=lang.tr("Added {0} ({1}). Pick it in the {2} model list above; it downloads on first use.").format(name, sizeLabel(found), kind.capitalize()), fg=MUTED)
+		self.addNote.configure(text=lang.tr("Added {0} ({1}). Pick it in the {2} model list above; it downloads on first use.").format(name, sizeLabel(found), lang.tr(kind.capitalize())), fg=MUTED)
 		for variable in (self.addRepo, self.addName, self.addFile, self.addFps, self.addVram, self.addRam):
 			variable.set("")
 
@@ -731,7 +731,7 @@ class SettingsPanel:
 		try:
 			writeJson(self.modelsPath, {**self.catalog, **self.media})
 		except OSError as error:
-			self.addNote.configure(text=f"Cannot save models.json: {error}", fg="#e0a070")
+			self.addNote.configure(text=lang.tr("Cannot save models.json: {0}").format(error), fg="#e0a070")
 			return False
 		# The lists other modules read are refilled in place, so they see the change without a restart.
 		voice.LISTEN_MODELS.clear()
@@ -1093,7 +1093,7 @@ class SettingsPanel:
 		self.refreshMcp()
 
 	def removeMcp(self, name: str) -> None:
-		if not self.prompt("Remove MCP server", f"Remove {name} from mcp.json? Its tools leave the next chat message.", "Remove"):
+		if not self.prompt("Remove MCP server", lang.tr("Remove {0} from mcp.json? Its tools leave the next chat message.").format(name), "Remove"):
 			return
 		try:
 			document: dict = self.readMcp()
@@ -1154,7 +1154,7 @@ class SettingsPanel:
 			elif label is None:
 				text = lang.tr("{0} generation needs an NVIDIA GPU.").format(lang.tr(kind.capitalize()))
 			else:
-				text = lang.tr("Uses {0}. {1} The local chat model is unloaded while a {2} is made.").format(label, (lang.tr("Downloaded.") if mediagen.ready(kind, label) else lang.tr("Not downloaded yet; the first {0} request offers the download.").format(kind)), kind)
+				text = lang.tr("Uses {0}. {1} The local chat model is unloaded while a {2} is made.").format(label, (lang.tr("Downloaded.") if mediagen.ready(kind, label) else lang.tr("Not downloaded yet; the first {0} request offers the download.").format(lang.tr(kind))), lang.tr(kind))
 			note.config(text=text)
 
 	def downloadListen(self) -> None:
@@ -1169,7 +1169,7 @@ class SettingsPanel:
 		self.saveFromUi()
 		label: str | None = mediagen.choose(kind, self.mediaModel[kind].get(), SYSTEM)
 		if label is None:
-			self.prompt(f"{kind.capitalize()} generation", lang.tr("Choose a {0} model and make sure an NVIDIA GPU is present.").format(kind))
+			self.prompt(f"{kind.capitalize()} generation", lang.tr("Choose a {0} model and make sure an NVIDIA GPU is present.").format(lang.tr(kind)))
 			return
 		if mediagen.ready(kind, label):
 			self.showChatStatus(lang.tr("{0} is already downloaded.").format(label), transient=True)

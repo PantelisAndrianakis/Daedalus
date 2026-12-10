@@ -5,6 +5,7 @@ import urllib.error
 import urllib.request
 
 from tools import _logs
+from ui import lang
 
 # ponytail: Telegram only. Discord and Slack need a websocket client; add a class with the same start, stop and send when one is wanted.
 API: str = "https://api.telegram.org"
@@ -56,14 +57,14 @@ class Telegram:
 		except ValueError as error:
 			self.events.put(("gateway_status", str(error)))
 			return
-		name: str = "@" + str(me.get("username", "bot")) if isinstance(me, dict) else "the bot"
-		self.events.put(("gateway_status", f"Connected as {name}. " + ("Message it from an allowed chat." if self.allowed else "No chat is allowed yet: send /start to the bot, then enter the id it answers with.")))
+		name: str = "@" + str(me.get("username", "bot")) if isinstance(me, dict) else lang.tr("the bot")
+		self.events.put(("gateway_status", lang.tr("Connected as {0}.").format(name) + " " + lang.tr("Message it from an allowed chat." if self.allowed else "No chat is allowed yet: send /start to the bot, then enter the id it answers with.")))
 		offset: int = 0
 		while not self.stopped.is_set():
 			try:
 				updates: object = self.call("getUpdates", 40, offset=offset, timeout=25, allowed_updates=["message"])
 			except ValueError as error:
-				self.events.put(("gateway_status", f"{error} Trying again."))
+				self.events.put(("gateway_status", f"{error} " + lang.tr("Trying again.")))
 				self.stopped.wait(10)
 				continue
 			for update in updates if isinstance(updates, list) else []:
@@ -76,11 +77,11 @@ class Telegram:
 				if chat not in self.allowed:
 					# Strangers learn nothing but their own id, and only when they ask.
 					if text == "/start":
-						self.send(chat, f"This chat is not allowed yet. Its id is {chat}. Enter it in Daedalus under Settings, Gateway.")
+						self.send(chat, lang.tr("This chat is not allowed yet. Its id is {0}. Enter it in Daedalus under Settings, Gateway.").format(chat))
 				elif isinstance(text, str) and text.strip():
 					self.events.put(("gateway", (chat, text.strip())))
 				else:
-					self.send(chat, "Only text messages are read.")
+					self.send(chat, lang.tr("Only text messages are read."))
 
 def chatIds(text: str) -> set[int]:
 	"""The allowed chat ids as typed in Settings: whole numbers separated by commas or spaces. Group ids are negative."""

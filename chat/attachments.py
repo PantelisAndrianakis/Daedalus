@@ -85,7 +85,7 @@ class AttachmentControls:
 						raise ValueError("No readable text found.")
 					results.append({"name": path.name, "text": text})
 				except UnicodeDecodeError:
-					errors.append(path.name + ": unsupported file type or encoding.")
+					errors.append(lang.tr("{0}: unsupported file type or encoding.").format(path.name))
 				except Exception as error:
 					errors.append(f"{path.name}: {error}")
 

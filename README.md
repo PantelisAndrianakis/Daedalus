@@ -10,7 +10,11 @@ Run `Start Daedalus.bat` on Windows or `bash "Start Daedalus.sh"` on Linux. The 
 
 The local server targets NVIDIA GPUs. Git, Blender, ffmpeg and the provider command-line tools are only needed for their own features.
 
-The interface comes in twelve languages: English, Chinese, German, Greek, Spanish, French, Italian, Japanese, Korean, Dutch, Portuguese and Russian. Pick one under Settings, Language; the interface changes at once, and a few texts such as menus follow at the next start. Each language is one text file in `media/lang` with its flag beside it, a line per piece of interface text, so a wording can be corrected or a language added by editing a file. Names of models, voices and repositories, what the model writes and the names of its tool steps stay as they are.
+The interface comes in twelve languages:
+
+<img src="media/lang/en.png" width="20" alt=""> English &nbsp; <img src="media/lang/cn.png" width="20" alt=""> 中文 &nbsp; <img src="media/lang/de.png" width="20" alt=""> Deutsch &nbsp; <img src="media/lang/el.png" width="20" alt=""> Ελληνικά &nbsp; <img src="media/lang/es.png" width="20" alt=""> Español &nbsp; <img src="media/lang/fr.png" width="20" alt=""> Français &nbsp; <img src="media/lang/it.png" width="20" alt=""> Italiano &nbsp; <img src="media/lang/jp.png" width="20" alt=""> 日本語 &nbsp; <img src="media/lang/kr.png" width="20" alt=""> 한국어 &nbsp; <img src="media/lang/nl.png" width="20" alt=""> Nederlands &nbsp; <img src="media/lang/pt.png" width="20" alt=""> Português &nbsp; <img src="media/lang/ru.png" width="20" alt=""> Русский
+
+Pick one under Settings, Language; the interface changes at once, and a few texts such as menus follow at the next start. Each language is one text file in `media/lang` with its flag beside it, a line per piece of interface text, so a wording can be corrected or a language added by editing a file. Names of models, voices and repositories, what the model writes and the names of its tool steps stay as they are.
 
 ## Choose a model
 

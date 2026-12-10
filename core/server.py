@@ -18,6 +18,7 @@ from core.config import AUTO_PRESET, COMMON_ARGS, EventQueue, IS_WINDOWS, LLAMA_
 from core.downloads import download
 from core.models import ensureModel, ggufContextLength, repoDir
 from core.system import SYSTEM
+from ui import lang
 
 # Server address; setPort() changes it to the port in Settings.
 BASE_URL: str = "http://127.0.0.1:8080"
@@ -230,7 +231,7 @@ class ServerControls:
 		self.events.put(("log", f"Model trained context: {ggufContextLength(args[2]):,} tokens"))
 		self.events.put(("log", "> " + subprocess.list2cmdline(args)))
 		_logs.record("server", "Loading model")
-		self.events.put(("status", "Loading model..."))
+		self.events.put(("status", lang.tr("Loading model...")))
 		self.proc = subprocess.Popen(args, cwd=os.path.dirname(args[0]), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace", creationflags=NO_WINDOW)
 		threading.Thread(target=self.readOutput, args=(self.proc,), daemon=True).start()
 		while True:
@@ -239,11 +240,11 @@ class ServerControls:
 				break
 			time.sleep(1)
 		if exitCode is not None:
-			return f"llama.cpp {self.settings['llama_tag']} exited ({exitCode}) before it was ready, see the log in Settings"
+			return lang.tr("llama.cpp {0} exited ({1}) before it was ready, see the log in Settings").format(self.settings['llama_tag'], exitCode)
 		self.toolCapabilities: dict = {}
 		self.contextSize = serverContext(self.toolCapabilities)
 		_logs.record("server", f"Ready context={self.contextSize:d}")
-		self.events.put(("status", f"Running {self.settings['model_file']}, context {self.contextSize:,} (llama.cpp {self.settings['llama_tag']})"))
+		self.events.put(("status", lang.tr("Running {0}, context {1} (llama.cpp {2})").format(self.settings['model_file'], f"{self.contextSize:,}", self.settings['llama_tag'])))
 		return ""
 
 	def readOutput(self, proc: subprocess.Popen) -> None:
@@ -262,7 +263,7 @@ class ServerControls:
 			return work()
 		self.serverPaused = True
 		_logs.record("server", "Unloading for image or video generation")
-		self.events.put(("status", "Unloading the chat model to free the GPU..."))
+		self.events.put(("status", lang.tr("Unloading the chat model to free the GPU...")))
 		self.proc.terminate()
 		self.proc.wait(timeout=30)
 		try:
@@ -292,7 +293,7 @@ class ServerControls:
 
 	def benchmarkWorker(self) -> None:
 		"""Two passes over the prompts; only the second counts, so disk and cache warm-up do not skew it."""
-		self.events.put(("status", "Benchmarking..."))
+		self.events.put(("status", lang.tr("Benchmarking...")))
 		speeds: list[float] = []
 		for passNo in (1, 2):
 			for prompt in BENCH_PROMPTS:
@@ -302,7 +303,7 @@ class ServerControls:
 				self.events.put(("log", f"BENCH pass {passNo}: " + benchmarkLine(t)))
 		average: float = sum(speeds) / len(speeds)
 		self.events.put(("log", f"BENCH {self.preset.get()}: average {average:.1f} tok/s (pass 2)"))
-		self.events.put(("status", f"Average {average:.1f} tok/s"))
+		self.events.put(("status", lang.tr("Average {0} tok/s").format(f"{average:.1f}")))
 
 	def optimize(self) -> None:
 		if self.busy:
@@ -319,13 +320,13 @@ class ServerControls:
 		floors: list[int] = sorted({4096} | {floor for floor in (32768, 131072, 262144, trained) if floor <= trained})
 		results: list[tuple[int, int, float]] = []
 		for index, floor in enumerate(floors, 1):
-			self.events.put(("status", f"Optimizing {index}/{len(floors)}: minimum context {floor:,}"))
+			self.events.put(("status", lang.tr("Optimizing {0}/{1}: minimum context {2}").format(index, len(floors), f"{floor:,}")))
 			probe: tuple[int, float] = probeSpeed(dict(self.settings, preset=AUTO_PRESET, ctx=floor, preset_args=" ".join(PRESETS[AUTO_PRESET][0])))
 			self.events.put(("log", f"OPTIMIZE minimum {floor:,}: " + (f"context {probe[0]:,} at {probe[1]:.1f} tok/s" if probe[0] else "failed to load")))
 			if probe[0]:
 				results.append((floor, probe[0], probe[1]))
 		if not results:
-			self.events.put(("status", "Optimize failed, see the log"))
+			self.events.put(("status", lang.tr("Optimize failed, see the log")))
 			return
 		fastest: float = max(result[2] for result in results)
 		target: float = self.settings["optimize_keep"] / 100 * fastest
@@ -337,7 +338,7 @@ class ServerControls:
 			middle: int = (best[1] + high) // 2 // 1024 * 1024
 			if not high or middle <= best[1]:
 				break
-			self.events.put(("status", f"Optimizing, refining {step}/2: minimum context {middle:,}"))
+			self.events.put(("status", lang.tr("Optimizing, refining {0}/2: minimum context {1}").format(step, f"{middle:,}")))
 			probe = probeSpeed(dict(self.settings, preset=AUTO_PRESET, ctx=middle, preset_args=" ".join(PRESETS[AUTO_PRESET][0])))
 			self.events.put(("log", f"OPTIMIZE minimum {middle:,}: " + (f"context {probe[0]:,} at {probe[1]:.1f} tok/s" if probe[0] else "failed to load")))
 			if probe[0] and probe[1] >= target:

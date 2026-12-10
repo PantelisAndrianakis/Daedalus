@@ -12,6 +12,7 @@ from pathlib import Path
 from core import downloads
 from core.config import DEFAULTS, HERE, IS_WINDOWS, NO_WINDOW, mediaModels
 from core.server import releaseAssets, sha256File
+from ui import lang
 
 # A pinned release: every archive is checked against the SHA-256 GitHub publishes before it is unpacked.
 SD_TAG: str = "master-1203-da1c031"
@@ -85,10 +86,10 @@ def ready(kind: str, label: str, image: bool = False) -> bool:
 def describe(kind: str, label: str) -> str:
 	"""What the one-time download contains, for the download window."""
 	model: dict = MODELS[kind][label]
-	parts: list[str] = [f"{label} (about {model['download_gb']:.0f} GB, {model['license']})"]
+	parts: list[str] = [lang.tr("{0} (about {1} GB, {2})").format(label, f"{model['download_gb']:.0f}", model['license'])]
 	if not findCli():
-		parts.append("stable-diffusion.cpp (about 1 GB)" if IS_WINDOWS else "stable-diffusion.cpp (about 50 MB)")
-	return f"{kind.capitalize()}s are generated on this computer. This needs a one-time download of " + " and ".join(parts) + "."
+		parts.append(lang.tr("stable-diffusion.cpp (about 1 GB)" if IS_WINDOWS else "stable-diffusion.cpp (about 50 MB)"))
+	return lang.tr({"image": "Images are generated on this computer. This needs a one-time download of {0}.", "video": "Videos are generated on this computer. This needs a one-time download of {0}."}[kind]).format(lang.tr(" and ").join(parts))
 
 def install(status: Callable[[str], None], report: Callable[[int, int], None]) -> None:
 	"""Download, verify, then unpack sd-cli into sd.cpp/<tag>."""
@@ -129,7 +130,7 @@ def longVideo(label: str, values: dict, stop: threading.Event, report: Callable[
 	left: int = values["seconds"]
 	count: int = -(-left // SEGMENT_SECONDS)
 	while left > 0:
-		report(f"{label}: part {len(parts) + 1} of {count}")
+		report(lang.tr("{0}: part {1} of {2}").format(label, len(parts) + 1, count))
 		start: int = len(parts) * SEGMENT_SECONDS
 		part: dict = values | {"seconds": min(left, SEGMENT_SECONDS)}
 		if "video" in values:
@@ -208,10 +209,10 @@ def generate(kind: str, label: str, values: dict, stop: threading.Event, report:
 						continue
 					if sampled and not decoding:
 						decoding = True
-						report(f"{label}: decoding")
+						report(lang.tr("{0}: decoding").format(label))
 					elif not sampled and (time.monotonic() - shown >= 1 or match.group(1) == match.group(2)):
 						shown = time.monotonic()
-						report(f"{label}: step {match.group(1)} of {match.group(2)}")
+						report(lang.tr("{0}: step {1} of {2}").format(label, match.group(1), match.group(2)))
 					sampled = sampled or match.group(1) == match.group(2)
 			process.wait()
 		finally:

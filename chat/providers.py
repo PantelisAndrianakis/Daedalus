@@ -11,6 +11,7 @@ from pathlib import Path
 from tools import _desktop, _logs, coding_tools
 
 from core.config import CLI_PREAMBLE, CLI_SHAPES, IS_WINDOWS, NO_WINDOW
+from ui import lang
 
 def cliModels(config: dict[str, str]) -> list[str]:
 	"""Chat model names (tool or tool:model) from the Cloud models settings, for installed tools only."""
@@ -160,7 +161,7 @@ class ProviderControls:
 		self.saveFromUi()
 		names: list[str] = [name for name in cliModels(self.settings["cli_models"]) if name.split(":")[0] == tool]
 		if not names:
-			self.cliStatus[tool].config(text="not installed: press Install" if not shutil.which(tool) else "no models listed")
+			self.cliStatus[tool].config(text=lang.tr("not installed: press Install" if not shutil.which(tool) else "no models listed"))
 			return
 		self.cliStatus[tool].config(text=f"testing {names[0]}...")
 
@@ -173,7 +174,7 @@ class ProviderControls:
 				text: str = f"{names[0]} works ({time.time() - started:.0f} s)" if result.returncode == 0 else f"{names[0]}: {cliError(out, result.stderr.decode('utf-8', 'replace'))}"
 			except (OSError, ValueError, subprocess.TimeoutExpired) as e:
 				text = f"{names[0]}: {e}"
-			self.events.put(("cli_status", (tool, "Not signed in: press Sign in" if "auth" in text.lower() else text[:200])))
+			self.events.put(("cli_status", (tool, lang.tr("Not signed in: press Sign in") if "auth" in text.lower() else text[:200])))
 			self.events.put(("log", f"Test {tool}: {text}"))
 
 		threading.Thread(target=worker, daemon=True).start()

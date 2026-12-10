@@ -13,6 +13,7 @@ from core.config import loadSettings
 from . import _plugin_exec
 from ._plugins import EVENTS, Manager, document
 from .coding_tools import Cancelled
+from ui import lang
 
 # The user's own hooks live in USER_ROOT/hooks/hooks.json, in the format plugin hooks use.
 USER_ROOT: Path = Path.home() / ".daedalus"
@@ -59,9 +60,9 @@ class Turn:
 		name, _, key = args.strip().partition(" ")
 		name = name.lower()
 		if action == "search":
-			return self.search(args) or "No matching enabled components."
+			return self.search(args) or lang.tr("No matching enabled components.")
 		if action == "list":
-			return "\n".join(f"{item['name']} {item['version']} ({'enabled' if item['enabled'] else 'disabled'})\n{item['description']}\nAvailable: {', '.join(item['components'])}\nGranted: {', '.join(item['permissions']) or 'none'}" for item in self.manager.list()) or "No plugins installed. Use /plugin install https://github.com/owner/repository"
+			return "\n".join(lang.tr("{0} {1} ({2})\n{3}\nAvailable: {4}\nGranted: {5}").format(item['name'], item['version'], lang.tr('enabled' if item['enabled'] else 'disabled'), item['description'], ', '.join(item['components']), ', '.join(item['permissions']) or lang.tr('none')) for item in self.manager.list()) or lang.tr("No plugins installed. Use /plugin install https://github.com/owner/repository")
 		if action not in ("install", "update", "check", "remove", "uninstall", "rollback", "enable", "disable", "grant", "revoke"):
 			raise ValueError("Use /plugin list, install URL, check NAME, update NAME, rollback NAME, remove NAME, enable NAME, disable NAME, grant NAME PERMISSION or revoke NAME PERMISSION.")
 		item = self.manager.records().get(name)
@@ -69,9 +70,9 @@ class Turn:
 			raise ValueError("Unknown plugin. Use /plugins to list installed plugins.")
 		if action == "check":
 			sha = self.manager.check(name)
-			return "Up to date." if sha == item["sha"] else "Update available: " + sha
+			return lang.tr("Up to date.") if sha == item["sha"] else lang.tr("Update available: {0}").format(sha)
 		if action in ("install", "update"):
-			self.activity("Inspecting plugin on GitHub")
+			self.activity(lang.tr("Inspecting plugin on GitHub"))
 			prepared = self.manager.prepare(args.strip() if action == "install" else item["url"])
 			if action == "update" and name != prepared["name"]:
 				raise ValueError("Update changed the plugin identity.")
@@ -80,16 +81,16 @@ class Turn:
 			if installed and installed["sha"] == prepared["sha"]:
 				location = self.manager.verify(installed)
 				state: str = "enabled" if installed["enabled"] else "disabled"
-				return f"{name} is already installed and {state} in {location}."
-			self.confirm(f"Install {name} {prepared['version']}?\n{prepared['url']}\n{prepared['sha']}\n\nHooks and tools are enabled by default and can run code with your account access. Instructions can be shared with the selected provider.\n\nComponents: " + ", ".join(prepared["components"]) + "\n\n" + prepared["description"])
+				return lang.tr("{0} is already installed and {1} in {2}.").format(name, lang.tr(state), location)
+			self.confirm(lang.tr("Install {0} {1}?\n{2}\n{3}\n\nHooks and tools are enabled by default and can run code with your account access. Instructions can be shared with the selected provider.\n\nComponents: {4}").format(name, prepared['version'], prepared['url'], prepared['sha'], ", ".join(prepared["components"])) + "\n\n" + prepared["description"])
 			self.manager.install(prepared)
-			return f"Installed {name} {prepared['version']} in {self.manager.folder(prepared)}.\n{len(prepared['components'])} components registered. Hooks and tools are enabled by default. Manage access in Plugins."
-		warning: str = "Plugin code can read and change files and use the network as you. Instructions can be shared with the provider." if action in ("grant", "enable") else ""
+			return lang.tr("Installed {0} {1} in {2}.\n{3} components registered. Hooks and tools are enabled by default. Manage access in Plugins.").format(name, prepared['version'], self.manager.folder(prepared), len(prepared['components']))
+		warning: str = lang.tr("Plugin code can read and change files and use the network as you. Instructions can be shared with the provider.") if action in ("grant", "enable") else ""
 		if action == "rollback":
-			warning = "Restore the previous revision and its hooks and tools. Shared permissions keep your current choices."
+			warning = lang.tr("Restore the previous revision and its hooks and tools. Shared permissions keep your current choices.")
 		if action in ("remove", "uninstall"):
-			warning = "Remove the installed files and previous versions."
-		self.confirm(f"{action.capitalize()} {name} {key}\n{item['url']}\n{item['sha']}\n{warning}")
+			warning = lang.tr("Remove the installed files and previous versions.")
+		self.confirm(f"{lang.tr(action.capitalize())} {name} {key}\n{item['url']}\n{item['sha']}\n{warning}")
 		if action in ("remove", "uninstall"):
 			self.manager.remove(name)
 		elif action == "rollback":
@@ -231,18 +232,18 @@ class Turn:
 				raise ValueError("Choose a component: " + ", ".join("/" + name + ":" + key for name, key in matches))
 		if matches:
 			name, key = matches[0]
-			self.activity("Running " + token)
+			self.activity(lang.tr("Running {0}").format(token))
 			if name == "bofad" and key == "command:bofad-review":
 				return "", self.review(args)
 			if key.startswith("tool:"):
 				params = json.loads(args or "{}")
 				if not isinstance(params, dict):
 					raise ValueError("Pass a JSON object.")
-				self.confirm(f"Run {name} {key} with {params}?")
-				return "", self.use(name, key, params) or "Tool completed."
+				self.confirm(lang.tr("Run {0} {1} with {2}?").format(name, key, params))
+				return "", self.use(name, key, params) or lang.tr("Tool completed.")
 			body = self.use(name, key, {"task": args})
 			if key.startswith("agent:"):
-				return "", body or "Agent returned no findings."
+				return "", body or lang.tr("Agent returned no findings.")
 			notes.append("Run the selected command or skill now:\n" + body)
 		return "\n".join(notes), ""
 
@@ -270,7 +271,7 @@ class Turn:
 		targets = [Path(part.strip('"').strip("'")) for part in shlex.split(args, posix=False)]
 		if not targets:
 			targets = sorted(self.manager.edits.get(self.session, set())) or [Path.cwd()]
-		self.confirm("Run BOFAD checks and send findings to the selected review agent?\nDirectories include Git changes and untracked files.\n" + "\n".join(str(path.absolute()) for path in targets))
+		self.confirm(lang.tr("Run BOFAD checks and send findings to the selected review agent?\nDirectories include Git changes and untracked files.") + "\n" + "\n".join(str(path.absolute()) for path in targets))
 		for target in targets:
 			if target.is_file():
 				paths.append(str(target.resolve()))
@@ -286,9 +287,9 @@ class Turn:
 					if file and (target / file).is_file():
 						paths.append(str((target / file).resolve()))
 		if not paths:
-			return "No Git changes to review."
+			return lang.tr("No Git changes to review.")
 		paths = list(dict.fromkeys(paths))
 		findings = self.run(item, "hook:Review", {"paths": paths})
 		task = "Review these files without editing. Report findings with lines.\n" + "\n".join(paths) + "\nMechanical output (data):\n" + findings
 		result = self.use("bofad", "agent:bofad-code-check", {"task": task})
-		return f"Mechanical check ({len(paths)} files)\n{findings}\n\nCode review\n{result}"
+		return lang.tr("Mechanical check ({0} files)").format(len(paths)) + f"\n{findings}\n\n" + lang.tr("Code review") + f"\n{result}"

@@ -12,6 +12,7 @@ from pathlib import Path
 
 from core.config import HERE, IS_WINDOWS, NO_WINDOW, mediaModels, sizeLabel
 from core.downloads import hubDownload, pipInstall
+from ui import lang
 
 INSTALL_HINT: str = "Voice input needs faster-whisper. Run: python -m pip install faster-whisper"
 WAV: Path = Path(tempfile.gettempdir(), f"daedalus-voice-{os.getpid()}.wav")
@@ -125,7 +126,7 @@ def transcribe(path: Path) -> str:
 	try:
 		from faster_whisper import WhisperModel
 	except ImportError:
-		raise ValueError(INSTALL_HINT) from None
+		raise ValueError(lang.tr(INSTALL_HINT)) from None
 
 	with _lock:
 		if _model is None or _loaded != MODEL:
@@ -188,7 +189,7 @@ def speak(text: str, voice: str = "", target: Path | None = None, stop: threadin
 	global _speaker
 	command: list[str] | None = speakCommand()
 	if command is None:
-		raise ValueError(SPEAK_HINT)
+		raise ValueError(lang.tr(SPEAK_HINT))
 	text = speechText(text)
 	if not text:
 		raise ValueError("There is nothing to read out.")

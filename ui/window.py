@@ -263,7 +263,7 @@ class Launcher(Theme, Dialogs, Sidebar, Composer, SettingsPanel, ConversationSto
 			self.gatewayNew.add(chat)
 			gateway.send(chat, "Your next message starts a new chat.")
 		elif word in ("/start", "/help"):
-			gateway.send(chat, "Daedalus is listening. Write a request and the reply comes back here. /new starts a new chat, /stop stops the running reply. When a tool needs approval, answer yes, no or always.")
+			gateway.send(chat, lang.tr("Daedalus is listening. Write a request and the reply comes back here. /new starts a new chat, /stop stops the running reply. When a tool needs approval, answer yes, no or always."))
 		elif len(self.gatewayInbox) >= 20:
 			gateway.send(chat, "Too many requests are waiting. Try again later.")
 		else:
@@ -363,7 +363,7 @@ class Launcher(Theme, Dialogs, Sidebar, Composer, SettingsPanel, ConversationSto
 					try:
 						self.saveConversation(self.busyChat)
 					except OSError:
-						self.goal.reason = "Could not save checkpoint. Check disk space and permissions."
+						self.goal.reason = lang.tr("Could not save checkpoint. Check disk space and permissions.")
 						self.stopGenerating()
 			elif kind == "chat_context":
 				counted: dict | None = self.findConversation(value[0])
