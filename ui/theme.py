@@ -1,7 +1,10 @@
 """Dark palette, widget styles and transcript formatting."""
 import re
 import tkinter as tk
+import webbrowser
 from collections.abc import Callable
+from tkinter import font as tkfont
+from urllib.parse import urlsplit
 from tkinter import ttk
 
 from PIL import Image, ImageDraw, ImageTk
@@ -16,7 +19,9 @@ TEXT: str = "#ebebef"
 MUTED: str = "#a4a4b0"
 MONO_FONT: str = "Consolas" if IS_WINDOWS else "DejaVu Sans Mono"
 
-INLINE_RE: re.Pattern = re.compile(r"(\*\*[^*\n]+\*\*|`[^`\n]+`)")
+# Bold, code, strikethrough, a [named](link), a bare web address and *italics*, in the order they win where two could start at the same place.
+INLINE_RE: re.Pattern = re.compile(r"(\*\*[^*\n]+\*\*|`[^`\n]+`|~~[^~\n]+~~|\[[^\]\n]+\]\(https?://[^)\s]+\)|https?://[^\s<>\"'`)\]]+|(?<![\w*])\*[^*\s](?:[^*\n]*[^*\s])?\*(?![\w*]))")
+LIST_ITEM: re.Pattern = re.compile(r"(\s*)(?:([-*+])|(\d+[.)]))\s+(?:\[([ xX])\]\s+)?(.*)")
 
 TABLE_RULE: re.Pattern = re.compile(r"\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*")
 IMAGE_LINE: re.Pattern = re.compile(r"\s*!\[[^\]]*\]\(<?([^)>]+)>?\)\s*")
@@ -100,8 +105,45 @@ def insertCode(view: tk.Text, language: str, lines: list[str], baseTag: str) -> 
 			position = found.end()
 		view.insert("end", line[position:] + "\n", (baseTag, "code"))
 
+def insertInline(view: tk.Text, line: str, tags: tuple) -> None:
+	"""One line of text with its bold, italics, code, strikethrough and links."""
+	for piece in INLINE_RE.split(line):
+		if piece.startswith("**") and piece.endswith("**") and len(piece) > 4:
+			view.insert("end", piece[2:-2], (*tags, "bold"))
+		elif piece.startswith("`") and piece.endswith("`") and len(piece) > 2:
+			view.insert("end", piece[1:-1], (*tags, "inlinecode"))
+		elif piece.startswith("~~") and piece.endswith("~~") and len(piece) > 4:
+			view.insert("end", piece[2:-2], (*tags, "struck"))
+		elif piece.startswith(("http://", "https://", "[")) and INLINE_RE.fullmatch(piece):
+			label, _, address = piece[1:-1].partition("](") if piece.startswith("[") else ("", "", piece.rstrip(".,;:!?"))
+			taken: set[str] = {name for name in view.tag_names() if name.startswith("webLink") and view.tag_ranges(name)}
+			link: str = next(f"webLink{number}" for number in range(len(taken) + 1) if f"webLink{number}" not in taken)
+			view.tag_bind(link, "<Button-1>", lambda event, address=address: webbrowser.open(address) and "break")
+			view.tag_bind(link, "<Enter>", lambda event: view.configure(cursor="hand2"))
+			view.tag_bind(link, "<Leave>", lambda event: view.configure(cursor="xterm"))
+			view.insert("end", label or address, (*tags, "webLink", link))
+			# A named link shows where it leads, so the name cannot hide the site.
+			if label and label != address:
+				view.insert("end", f" ({urlsplit(address).hostname or address})", (*tags, "linkSite"))
+			view.insert("end", piece[len(address):] if not piece.startswith("[") else "", tags)
+		elif piece.startswith("*") and piece.endswith("*") and len(piece) > 2 and INLINE_RE.fullmatch(piece):
+			view.insert("end", piece[1:-1], (*tags, "italic"))
+		else:
+			view.insert("end", piece, tags)
+
 def insertMarkdown(view: tk.Text, text: str, baseTag: str, image: Callable[[str], bool] | None = None) -> None:
 	"""Light markdown: ``` code blocks, # headings, - bullets, **bold**, `code`, | tables | and, where the caller can show them, ![images](path) on a line of their own."""
+	if "list0" not in view.tag_names():
+		# The base font of this text, slanted or struck; made once per text widget.
+		base: tkfont.Font = tkfont.Font(font=view.cget("font"))
+		view.tag_configure("italic", font=(base.actual("family"), base.actual("size"), "italic"))
+		view.tag_configure("struck", overstrike=True, foreground=MUTED)
+		view.tag_configure("webLink", foreground="#8fb4ff", underline=True)
+		view.tag_configure("linkSite", foreground=MUTED)
+		view.tag_configure("quote", foreground=MUTED, lmargin1=26, lmargin2=40)
+		view.tag_configure("rule", foreground=EDGE)
+		for level in range(4):
+			view.tag_configure(f"list{level}", lmargin1=18 + level * 22, lmargin2=40 + level * 22, tabs=(40 + level * 22,))
 	lines: list[str] = text.split("\n")
 	index: int = 0
 	while index < len(lines):
@@ -124,18 +166,26 @@ def insertMarkdown(view: tk.Text, text: str, baseTag: str, image: Callable[[str]
 		shown: re.Match | None = IMAGE_LINE.fullmatch(line) if image else None
 		if shown and image(shown[1].strip()):
 			continue
-		if line.startswith("#"):
+		if re.match(r"#{1,6}\s", line):
 			view.insert("end", line.lstrip("#").strip() + "\n", (baseTag, "heading"))
 			continue
-		if line.lstrip().startswith(("- ", "* ")):
-			line = line.replace("- ", "• ", 1).replace("* ", "• ", 1)
-		for piece in INLINE_RE.split(line):
-			if piece.startswith("**") and piece.endswith("**") and len(piece) > 4:
-				view.insert("end", piece[2:-2], (baseTag, "bold"))
-			elif piece.startswith("`") and piece.endswith("`") and len(piece) > 2:
-				view.insert("end", piece[1:-1], (baseTag, "inlinecode"))
-			else:
-				view.insert("end", piece, (baseTag,))
+		if re.fullmatch(r"\s*([-*_])(\s*\1){2,}\s*", line):
+			view.insert("end", "\u2500" * 48 + "\n", (baseTag, "rule"))
+			continue
+		if line.lstrip().startswith(">"):
+			insertInline(view, "\u258e " + line.lstrip()[1:].strip(), (baseTag, "quote"))
+			view.insert("end", "\n", (baseTag, "quote"))
+			continue
+		item: re.Match | None = LIST_ITEM.fullmatch(line)
+		if item:
+			# Two spaces, or one tab, of indent per level; the text of an item wraps under its own start, not under the mark.
+			level: int = min(3, len(item[1].replace("\t", "  ")) // 2)
+			mark: str = ("\u2611" if item[4].strip() else "\u2610") if item[4] else "\u2022" if item[2] else item[3]
+			view.insert("end", mark + "\t", (baseTag, f"list{level}"))
+			insertInline(view, item[5], (baseTag, f"list{level}"))
+			view.insert("end", "\n", (baseTag, f"list{level}"))
+			continue
+		insertInline(view, line, (baseTag,))
 		view.insert("end", "\n", (baseTag,))
 
 def roundedPanel(canvas: tk.Canvas, left: int, top: int, right: int, bottom: int, radius: int, fill: str, border: str) -> int:
