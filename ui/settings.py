@@ -3,6 +3,7 @@ import json
 import re
 import shlex
 import shutil
+import sqlite3
 import subprocess
 import threading
 import tkinter as tk
@@ -17,6 +18,7 @@ from tools import _logs, _mcp, coding_tools
 from core import mediagen, voice
 from core import server as localServer
 
+from chat import recall
 from chat.providers import cliModels
 from core.config import CLI_INSTALL, CLI_LOGIN, CLI_SHAPES, DEFAULTS, HERE, IS_WINDOWS, KV_TYPES, LOCAL_MODEL, LOCAL_PROVIDER, MEDIA_MODELS, MODEL_REPOS, NO_MMPROJ, PRESETS, UI_FONT, saveSettings, writeJson
 from core.models import ensureModel, isMmproj, missingModel, modelChoices, parseRepo, repoFiles, safeFiles, splitParts
@@ -91,12 +93,14 @@ class SettingsPanel:
 			for title, link in links.items():
 				link.configure(style="Selected.Action.TButton" if title == name else "Section.TButton")
 
+			if name == "Memory":
+				self.refreshMemory()
 			canvas.itemconfigure(form, window=pages[name])
 			updateScroll()
 			canvas.yview_moveto(0)
 
 		def scrollSettings(event: tk.Event) -> str | None:
-			if canvas.winfo_ismapped() and event.widget is not self.log:
+			if canvas.winfo_ismapped() and event.widget not in (self.log, self.memoryView):
 				if not scroll.winfo_manager():
 					return "break"
 				canvas.yview_scroll(-2 if event.delta > 0 or event.num == 4 else 2, "units")
@@ -107,7 +111,7 @@ class SettingsPanel:
 		for wheel in ("<MouseWheel>", "<Button-4>", "<Button-5>"):
 			root.bind(wheel, scrollSettings, add="+")
 
-		for title, icon in (("Local model", "◇"), ("Server", "▤"), ("Generation", "✦"), ("Providers", "◎"), ("MCP", "⇄"), ("System", "⚙")):
+		for title, icon in (("Local model", "◇"), ("Server", "▤"), ("Generation", "✦"), ("Providers", "◎"), ("MCP", "⇄"), ("Memory", "❖"), ("System", "⚙")):
 			link: ttk.Button = ttk.Button(nav, text=f"{icon}    {title}", width=17, style="Section.TButton", cursor="hand2", command=lambda name=title: selectPage(name))
 			link.pack(fill="x", pady=2)
 			links[title] = link
@@ -282,9 +286,6 @@ class SettingsPanel:
 		section(generation, 8, "Shell commands")
 		toggle(generation, 9, "Sandbox every shell command", self.sandboxShell)
 		tk.Label(generation, text="Commands can change files only in the working folder and the chat's temporary folder. Reading and the network stay open. Installs that write elsewhere fail. Cloud providers' own tools are not covered.", bg=WORKSPACE, fg=MUTED, font=(UI_FONT, 9), wraplength=410, justify="left").grid(row=10, column=0, columnspan=3, sticky="w")
-		section(generation, 11, "Memory")
-		toggle(generation, 12, "Long-term memory", self.memoryOn)
-		tk.Label(generation, text="Every chat is indexed. Saved facts, and what earlier chats hold on a request, are sent with it; with a cloud provider selected they go to that provider. After each reply the local model notes lasting facts and keeps a short wiki per project. A 640 MB model, downloaded once, runs on the CPU in about 1 GB of RAM to find memories by meaning.", bg=WORKSPACE, fg=MUTED, font=(UI_FONT, 9), wraplength=410, justify="left").grid(row=13, column=0, columnspan=3, sticky="w")
 
 		cloud: tk.Frame = pages["Providers"]
 		section(cloud, 0, "Chat model")
@@ -348,6 +349,19 @@ class SettingsPanel:
 		tk.Label(mcp, text="A program needs its full path, for example C:/Python310/python.exe with the server script as an argument. A URL must be https; the Authorization value is usually \"Bearer\" and a token, kept as plain text in mcp.json in your home folder's .daedalus folder. Test starts the server and counts its tools. The next chat message asks once before loading them.", bg=WORKSPACE, fg=MUTED, font=(UI_FONT, 9), wraplength=410, justify="left").grid(row=9, column=0, columnspan=3, sticky="w", pady=(10, 0))
 		self.refreshMcp()
 
+		memory: tk.Frame = pages["Memory"]
+		section(memory, 0, "Long-term memory")
+		toggle(memory, 1, "Long-term memory", self.memoryOn)
+		tk.Label(memory, text="Every chat is indexed. Saved facts, and what earlier chats hold on a request, are sent with it; with a cloud provider selected they go to that provider. After each reply the local model notes lasting facts and keeps a short wiki per project. A 640 MB model, downloaded once, runs on the CPU in about 1 GB of RAM to find memories by meaning.", bg=WORKSPACE, fg=MUTED, font=(UI_FONT, 9), wraplength=410, justify="left").grid(row=2, column=0, columnspan=3, sticky="w")
+		section(memory, 3, "What it holds")
+		# The wiki pages and facts of every project, read only. Filled by refreshMemory when the page opens.
+		self.memoryView: tk.Text = tk.Text(memory, height=22, wrap="word", bg=PANEL, fg=TEXT, font=(UI_FONT, 10), relief="flat", bd=0, padx=12, pady=10, highlightthickness=0, cursor="arrow", state="disabled")
+		self.memoryView.grid(row=4, column=0, columnspan=3, sticky="ew")
+		self.memoryView.tag_configure("project", font=(UI_FONT, 12, "bold"), spacing1=12, spacing3=4)
+		self.memoryView.tag_configure("title", font=(UI_FONT, 10, "bold"), spacing1=8)
+		self.memoryView.tag_configure("muted", foreground=MUTED)
+		ttk.Button(memory, text="Refresh", style="Action.TButton", cursor="hand2", command=self.refreshMemory).grid(row=5, column=2, sticky="e", pady=8)
+
 		system: tk.Frame = pages["System"]
 		section(system, 0, "Startup and updates")
 		toggle(system, 1, "Start the server when Daedalus opens", self.autoStart)
@@ -394,6 +408,35 @@ class SettingsPanel:
 		config: Path = Path.home() / ".daedalus" / "mcp.json"
 		config.parent.mkdir(exist_ok=True)
 		config.write_text(json.dumps(document, indent="\t", ensure_ascii=False) + "\n", encoding="utf-8")
+
+	def refreshMemory(self) -> None:
+		"""Show what long-term memory holds: per project its wiki pages, then its saved and learned facts."""
+		view: tk.Text = self.memoryView
+		view.configure(state="normal")
+		view.delete("1.0", "end")
+		try:
+			held: dict[str, int] = recall.counts()
+			rows: list[tuple] = recall.overview()
+		except sqlite3.Error as error:
+			view.insert("end", f"Cannot read the memory store: {error}", "muted")
+			view.configure(state="disabled")
+			return
+		view.insert("end", f"{held.get('message', 0):,} pieces of chat, {held.get('fact', 0):,} facts, {held.get('wiki', 0):,} wiki pages. {held['vectors']:,} can be found by meaning.\n", "muted")
+		if not rows:
+			view.insert("end", "\nNo facts or wiki pages yet. Facts are noted after replies while the local model runs; a project's wiki is written once it has four facts.", "muted")
+		project: str | None = None
+		for name, kind, role, text, trust in rows:
+			if name != project:
+				project = name
+				view.insert("end", (name or "General") + "\n", "project")
+			if kind == "wiki":
+				title, _line, body = text.partition("\n")
+				view.insert("end", title + "\n", "title")
+				view.insert("end", body.strip() + "\n")
+			else:
+				view.insert("end", "\u2022 " + text)
+				view.insert("end", "  saved\n" if role == "saved" else f"  learned, trust {trust:.0%}\n", "muted")
+		view.configure(state="disabled")
 
 	def refreshMcp(self) -> None:
 		"""Redraw the server list from mcp.json."""

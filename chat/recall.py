@@ -438,6 +438,11 @@ def storeWiki(project: str, markdown: str) -> int:
 		PENDING.set()
 	return len(pages)
 
+def overview() -> list[tuple]:
+	"""Everything but the chat messages, for the viewer in Settings: (project, kind, role, text, trust), wiki pages before facts."""
+	with LOCK:
+		return connect().execute("SELECT project, kind, role, text, trust FROM memories WHERE kind != 'message' ORDER BY project, kind DESC, kind = 'fact' AND role = 'learned', id").fetchall()
+
 def counts() -> dict[str, int]:
 	with LOCK:
 		db: sqlite3.Connection = connect()
