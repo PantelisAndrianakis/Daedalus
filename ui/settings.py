@@ -146,7 +146,7 @@ class SettingsPanel:
 		self.mmprojFile: tk.StringVar = tk.StringVar(value=self.settings["mmproj_file"] or NO_MMPROJ)
 		self.localRoles: tk.BooleanVar = tk.BooleanVar(value=self.settings["local_roles"])
 		self.loadVision: tk.BooleanVar = tk.BooleanVar(value=self.settings["load_vision"])
-		self.listenModel: tk.StringVar = tk.StringVar(value=self.settings["listen_model"] if self.settings["listen_model"] in voice.LISTEN_MODELS else DEFAULTS["listen_model"])
+		self.listenModel: tk.StringVar = tk.StringVar(value=self.settings["listen_model"] if self.settings["listen_model"] in voice.LISTEN_MODELS else DEFAULTS["listen_model"] if DEFAULTS["listen_model"] in voice.LISTEN_MODELS else next(iter(voice.LISTEN_MODELS)))
 		# Image and video generation pickers, keyed by mediagen kind.
 		# The name from EMBED_MODELS, or the file name of a model set by hand in settings.json.
 		self.embedModel: tk.StringVar = tk.StringVar(value=next((name for name, (repo, file, size) in EMBED_MODELS.items() if file == self.settings["embed_file"]), self.settings["embed_file"]))
@@ -180,7 +180,7 @@ class SettingsPanel:
 		section(local, 0, "Model source")
 		self.modelsPath: Path = Path(HERE, "models", "models.json")
 		self.catalog: dict = {}
-		# Image and video entries, kept apart from the chat models and written back with them.
+		# Image, video, speech and embedding entries, kept apart from the chat models and written back with them.
 		self.media: dict = {}
 		self.catalogError: bool = False
 		try:
@@ -192,8 +192,8 @@ class SettingsPanel:
 				data: dict = json.loads(self.modelsPath.read_text(encoding="utf-8"))
 				for repo, item in data.items():
 					if "type" in item:
-						if parseRepo(repo) != (repo, "") or item["type"] not in ("image", "video") or not isinstance(item["name"], str):
-							raise ValueError("Invalid saved image or video model.")
+						if parseRepo(repo) != (repo, "") or item["type"] not in ("image", "video", "speech", "embedding") or not isinstance(item["name"], str):
+							raise ValueError("Invalid saved model entry.")
 						self.media[repo] = item
 						continue
 					files: dict = safeFiles(item["files"])
@@ -203,9 +203,10 @@ class SettingsPanel:
 			else:
 				for repo, model in MODEL_REPOS.items():
 					self.catalog[repo] = {"model": model, "vision": DEFAULTS["mmproj_file"], "files": {model: 0, DEFAULTS["mmproj_file"]: 0}}
-			# A new list, or one saved before image and video models were listed, gets the built-in ones.
-			if not self.media:
-				self.media = dict(MEDIA_MODELS)
+			# A new list, or one saved before a kind of model was listed, gets the built-in ones of each missing kind, there to copy from.
+			added: dict = {repo: item for repo, item in MEDIA_MODELS.items() if not any(saved["type"] == item["type"] for saved in self.media.values())}
+			if added:
+				self.media.update(added)
 				writeJson(self.modelsPath, {**self.catalog, **self.media})
 		except (OSError, ValueError, KeyError, TypeError, AttributeError):
 			self.catalogError = True
@@ -246,7 +247,7 @@ class SettingsPanel:
 		listenBox: ttk.Combobox = field(local, 16, "Speech model", self.listenModel, [f"{name}  ({size})" for name, (repo, revision, size) in voice.LISTEN_MODELS.items()], True)
 		listenBox.grid_configure(columnspan=1)
 		# The list shows sizes; the variable keeps only the faster-whisper name.
-		listenBox.bind("<<ComboboxSelected>>", lambda event: self.listenModel.set(self.listenModel.get().split()[0]) or self.refreshMediaNotes())
+		listenBox.bind("<<ComboboxSelected>>", lambda event: self.listenModel.set(self.listenModel.get().split("  (")[0]) or self.refreshMediaNotes())
 		ttk.Button(local, text="Download", style="Action.TButton", command=self.downloadListen).grid(row=16, column=2, padx=(8, 0), sticky="ew")
 		self.listenNote: tk.Label = tk.Label(local, bg=WORKSPACE, fg=MUTED, font=(UI_FONT, 9), wraplength=410, justify="left")
 		self.listenNote.grid(row=17, column=1, columnspan=2, sticky="w")

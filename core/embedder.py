@@ -14,7 +14,7 @@ import numpy
 
 from chat import recall
 from tools import _logs
-from core.config import EventQueue, NO_WINDOW
+from core.config import EventQueue, NO_WINDOW, mediaModels, sizeLabel
 from core.downloads import download
 from core.models import hfHeaders, repoDir, repoFiles
 from core.server import findServer, freePort
@@ -22,12 +22,8 @@ from core.server import findServer, freePort
 # Qwen3 embedding models want the search text introduced like this; stored text goes in as it is.
 QUERY_PREFIX: str = "Instruct: Given a request, retrieve passages from earlier conversations and notes that help answer it\nQuery: "
 
-# Offered in Settings, Local model: name to repo, file and download size. Any other embedding GGUF works through embed_repo and embed_file in settings.json.
-EMBED_MODELS: dict[str, tuple[str, str, str]] = {
-	"Qwen3-Embedding 0.6B": ("MobiusDevelopment/Qwen3-Embedding-0.6B-Q8_0", "Qwen3-Embedding-0.6B-Q8_0.gguf", "640 MB"),
-	"Qwen3-Embedding 4B": ("MobiusDevelopment/Qwen3-Embedding-4B-Q4_K_M", "Qwen3-Embedding-4B-Q4_K_M.gguf", "2.5 GB"),
-	"Qwen3-Embedding 8B": ("MobiusDevelopment/Qwen3-Embedding-8B-Q4_K_M", "Qwen3-Embedding-8B-Q4_K_M.gguf", "4.7 GB"),
-}
+# Offered in Settings, Local model: name to repo, file and download size, from the "embedding" entries of models/models.json.
+EMBED_MODELS: dict[str, tuple[str, str, str]] = {name: (item["repo"], item["file"], sizeLabel(item)) for name, item in mediaModels("embedding").items()}
 
 class _Progress:
 	"""Stands in for the event queue the downloader writes to: byte counts go to the download window, log lines to the log."""
@@ -94,7 +90,9 @@ class Embedder:
 		"""Vector of a search text. Short timeout: a request never waits long for its memories."""
 		if not self.url:
 			return None
-		prefix: str = QUERY_PREFIX if "qwen3-embedding" in self.settings["embed_file"].casefold() else ""
+		# A models.json entry may set its own "query_prefix"; Qwen3 files get theirs by name.
+		entry: dict = next((item for item in mediaModels("embedding").values() if item["file"] == self.settings["embed_file"]), {})
+		prefix: str = entry["query_prefix"] if isinstance(entry.get("query_prefix"), str) else QUERY_PREFIX if "qwen3-embedding" in self.settings["embed_file"].casefold() else ""
 		return self.embed([prefix + text], 3)[0]
 
 	def run(self, stopping: threading.Event) -> None:
@@ -113,7 +111,10 @@ class Embedder:
 			server: str = findServer(self.settings["llama_tag"])
 			port: int = freePort(self.settings["port"] + 10)
 			# -ngl 0 and no device keep it in system RAM. One piece must fit one batch, hence -ub.
-			arguments: list[str] = [server, "-m", str(model), "--embedding", "--pooling", "last", "-ngl", "0", "--device", "none", "-c", "2048", "-b", "2048", "-ub", "2048", "-np", "1", "-t", str(max(2, (os.cpu_count() or 4) // 4)), "--host", "127.0.0.1", "--port", str(port)]
+			# Qwen3 pools on the last token. Any other model uses the pooling its file names, unless its models.json entry sets "pooling".
+			entry: dict = next((item for item in mediaModels("embedding").values() if item["file"] == name), {})
+			pooling: str = entry.get("pooling") if entry.get("pooling") in ("mean", "cls", "last") else "last" if "qwen3-embedding" in name.casefold() else ""
+			arguments: list[str] = [server, "-m", str(model), "--embedding", *(["--pooling", pooling] if pooling else []), "-ngl", "0", "--device", "none", "-c", "2048", "-b", "2048", "-ub", "2048", "-np", "1", "-t", str(max(2, (os.cpu_count() or 4) // 4)), "--host", "127.0.0.1", "--port", str(port)]
 			self.proc = subprocess.Popen(arguments, cwd=os.path.dirname(server), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=NO_WINDOW)
 			proc: subprocess.Popen = self.proc
 			url: str = f"http://127.0.0.1:{port}"

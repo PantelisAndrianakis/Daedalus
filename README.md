@@ -79,4 +79,13 @@ With the local model, **Context** beside the Goal button shows how full the mode
 
 Chats, attachments and long-term memory (`memory.db`) live in `projects/` (each chat's images sit in a folder named after it, ending in `.images`), settings in `settings.json`, indexes and edit snapshots in `~/.daedalus/` and logs, kept for seven days, in `logs/`. Keep personal data out of public copies.
 
+Every model Daedalus can use is listed in `models/models.json`, keyed by its Hugging Face repository, and you can add your own of any kind. Chat models are added from Settings by typing a repository. The other kinds are entries with a `type`, and each one you add appears in its picker in Settings, Local model after a restart:
+
+```json
+"someone/nomic-embed-text-v1.5-GGUF": {"type": "embedding", "name": "Nomic v1.5", "file": "nomic-embed-text-v1.5.Q8_0.gguf", "download_gb": 0.15},
+"someone/whisper-large-ct2": {"type": "speech", "name": "my whisper", "revision": "<commit sha>", "download_gb": 1.6}
+```
+
+`embedding` needs `file` (one GGUF in the repository) and takes optional `pooling` (`mean`, `cls` or `last`) and `query_prefix`. `speech` needs a CTranslate2 Whisper repository and its `revision`. `image` and `video` need a repository with a `workflow.dgl`, as the built-in entries show. While the file has no entry of a kind, the built-in models of that kind are used.
+
 Long-term memory is on by default. Settings, Memory holds the switch and shows each project's wiki and facts. Every chat is indexed in `projects/memory.db`. With each request Daedalus sends the project's saved facts and whatever earlier chats, learned facts and wiki pages match it, found by words and by meaning; with a cloud provider selected that text goes to the provider. After each reply the local model notes up to three lasting facts and, as they add up, writes a short wiki per project. Learned facts gain trust when they are found again and fade when they are not. Meaning search uses Qwen3-Embedding 0.6B (640 MB, downloaded once), run by a second llama.cpp server on the CPU in about 1 GB of RAM; without it recall works by words alone.

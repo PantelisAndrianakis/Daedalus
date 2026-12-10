@@ -9,20 +9,15 @@ import threading
 from collections.abc import Callable
 from pathlib import Path
 
-from core.config import HERE, IS_WINDOWS
+from core.config import HERE, IS_WINDOWS, mediaModels, sizeLabel
 from core.downloads import hubDownload, pipInstall
 
 INSTALL_HINT: str = "Voice input needs faster-whisper. Run: python -m pip install faster-whisper"
 WAV: Path = Path(tempfile.gettempdir(), f"daedalus-voice-{os.getpid()}.wav")
 # Speech models for Settings, by faster-whisper name: Hugging Face repo and download size. "small" and up are noticeably better for Greek.
 # name: (repo, pinned commit, size). Forks of Systran's and mobiuslabsgmbh's faster-whisper conversions, files unchanged.
-LISTEN_MODELS: dict[str, tuple[str, str, str]] = {
-	"tiny": ("MobiusDevelopment/Whisper-Tiny-CT2", "0d35bfbc2a61616075fefc7f9c5654ed554690ca", "75 MB"),
-	"base": ("MobiusDevelopment/Whisper-Base-CT2", "56cbbbb5ca5b71d36d0e8a123a0d6d4a1ffe2522", "145 MB"),
-	"small": ("MobiusDevelopment/Whisper-Small-CT2", "0cb3244ce7fcbe0fdc7e22639ed2e8800337a9f7", "485 MB"),
-	"medium": ("MobiusDevelopment/Whisper-Medium-CT2", "0ea466443768ee2a1fe588b0dfafeb985c960cff", "1.5 GB"),
-	"large-v3-turbo": ("MobiusDevelopment/Whisper-Large-v3-Turbo-CT2", "961f0748477f54ae5af569398d6b51eed480a8ff", "1.6 GB"),
-}
+# Name to repo, pinned revision and size: the "speech" entries of models/models.json.
+LISTEN_MODELS: dict[str, tuple[str, str, str]] = {name: (item["repo"], item["revision"], sizeLabel(item)) for name, item in mediaModels("speech").items()}
 # Set from Settings; transcribe reloads when it changes.
 MODEL: str = "base"
 MODEL_DIR: Path = Path(HERE, "models", "whisper")

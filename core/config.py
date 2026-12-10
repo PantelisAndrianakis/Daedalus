@@ -120,7 +120,8 @@ MODEL_REPOS: dict[str, str] = {
 	"MobiusDevelopment/Gemma4-E2B-Uncensored-A8F4-128K": "Gemma4-E2B-Uncensored-A8F4.gguf",
 }
 
-# Image and video models live in models/models.json beside the chat models, marked by "type". Auto picks the first one whose min_vram_gb and min_ram_gb this PC meets.
+# Every model that is not a chat model lives in models/models.json beside the chat models, marked by "type": image, video, speech or embedding. Entries a user adds there show up in the pickers.
+# For image and video, Auto picks the first one whose min_vram_gb and min_ram_gb this PC meets.
 MODELS_PATH: str = os.path.join(HERE, "models", "models.json")
 # Each repo holds a workflow.dgl that stable-diffusion.cpp runs from the downloaded folder; it names the files and the sampling settings.
 MEDIA_MODELS: dict[str, dict] = {
@@ -129,19 +130,44 @@ MEDIA_MODELS: dict[str, dict] = {
 	"MobiusDevelopment/FLUX.2-klein-4B-Q8_0": {"type": "image", "name": "FLUX.2 klein 4B", "revision": "caf05feba454d3a8b5b03ad4d4e5767712474dee", "license": "Apache 2.0", "download_gb": 8.9, "min_vram_gb": 0, "min_ram_gb": 0},
 	"MobiusDevelopment/MiniMax-H3-Uncensored-Q4_K_M": {"type": "video", "name": "MiniMax H3 uncensored", "revision": "8fac344efc87ffcf733ec1bf8ce47ef1c043315f", "license": "MiniMax H3 Community License", "download_gb": 32.3, "min_vram_gb": 20, "min_ram_gb": 40, "fps": 24},
 	"MobiusDevelopment/Wan2.2-TI2V-5B-Q4_K_M": {"type": "video", "name": "Wan 2.2 TI2V 5B", "revision": "e1a3f2f9f6d5c0afcc462f3352da4e4b73874f08", "license": "Apache 2.0", "download_gb": 10.9, "min_vram_gb": 0, "min_ram_gb": 0, "fps": 16},
+	# Speech models for the mic button: CTranslate2 conversions that faster-whisper loads, pinned to a revision.
+	"MobiusDevelopment/Whisper-Tiny-CT2": {"type": "speech", "name": "tiny", "revision": "0d35bfbc2a61616075fefc7f9c5654ed554690ca", "download_gb": 0.075},
+	"MobiusDevelopment/Whisper-Base-CT2": {"type": "speech", "name": "base", "revision": "56cbbbb5ca5b71d36d0e8a123a0d6d4a1ffe2522", "download_gb": 0.145},
+	"MobiusDevelopment/Whisper-Small-CT2": {"type": "speech", "name": "small", "revision": "0cb3244ce7fcbe0fdc7e22639ed2e8800337a9f7", "download_gb": 0.485},
+	"MobiusDevelopment/Whisper-Medium-CT2": {"type": "speech", "name": "medium", "revision": "0ea466443768ee2a1fe588b0dfafeb985c960cff", "download_gb": 1.5},
+	"MobiusDevelopment/Whisper-Large-v3-Turbo-CT2": {"type": "speech", "name": "large-v3-turbo", "revision": "961f0748477f54ae5af569398d6b51eed480a8ff", "download_gb": 1.6},
+	# Embedding models for memory search: one GGUF file each, run by llama.cpp on the CPU.
+	"MobiusDevelopment/Qwen3-Embedding-0.6B-Q8_0": {"type": "embedding", "name": "Qwen3-Embedding 0.6B", "file": "Qwen3-Embedding-0.6B-Q8_0.gguf", "download_gb": 0.64},
+	"MobiusDevelopment/Qwen3-Embedding-4B-Q4_K_M": {"type": "embedding", "name": "Qwen3-Embedding 4B", "file": "Qwen3-Embedding-4B-Q4_K_M.gguf", "download_gb": 2.5},
+	"MobiusDevelopment/Qwen3-Embedding-8B-Q4_K_M": {"type": "embedding", "name": "Qwen3-Embedding 8B", "file": "Qwen3-Embedding-8B-Q4_K_M.gguf", "download_gb": 4.7},
 }
 
 def mediaModels(kind: str) -> dict[str, dict]:
-	"""The image or video models by display name, each with its repo: models.json's typed entries, or the built-in ones while it has none."""
-	entries: dict = MEDIA_MODELS
+	"""The models of one kind (image, video, speech or embedding) by display name, each with its repo: the entries of that kind in models.json, or the built-in ones while it has none."""
+	typed: dict = {}
 	try:
 		with open(MODELS_PATH, "r", encoding="utf-8") as f:
-			typed: dict = {repo: item for repo, item in json.load(f).items() if isinstance(item, dict) and "type" in item}
-		if typed:
-			entries = typed
+			typed = {repo: item for repo, item in json.load(f).items() if isinstance(item, dict) and item.get("type") == kind}
 	except (OSError, ValueError, AttributeError):
 		pass
-	return {item["name"]: {**item, "repo": repo} for repo, item in entries.items() if item.get("type") == kind and isinstance(item.get("name"), str)}
+	if not typed:
+		typed = {repo: item for repo, item in MEDIA_MODELS.items() if item["type"] == kind}
+	models: dict[str, dict] = {}
+	for repo, item in typed.items():
+		# A hand-written entry missing what its kind needs is left out of the picker instead of failing later.
+		if not isinstance(item.get("name"), str) or (kind == "speech" and not isinstance(item.get("revision"), str)):
+			continue
+		if kind == "embedding" and (not isinstance(item.get("file"), str) or not item["file"].endswith(".gguf") or "/" in item["file"] or "\\" in item["file"]):
+			continue
+		models[item["name"]] = {**item, "repo": repo}
+	return models
+
+def sizeLabel(item: dict) -> str:
+	"""An entry's download_gb for a picker: '640 MB', '2.5 GB', or 'size unknown'."""
+	size: object = item.get("download_gb")
+	if not isinstance(size, (int, float)) or size <= 0:
+		return "size unknown"
+	return f"{size * 1000:.0f} MB" if size < 1 else f"{size:g} GB"
 
 EventQueue = queue.Queue
 
