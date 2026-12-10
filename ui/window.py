@@ -67,6 +67,8 @@ class Launcher(Theme, Dialogs, Sidebar, Composer, SettingsPanel, ConversationSto
 		self.gatewayNew: set[int] = set()
 		self.gatewayTurn: str = ""
 		self.pendingApproval: queue.Queue | None = None
+		# The running local reply as training data, while Settings asks for it.
+		self.trajectory: dict | None = None
 		self.dragRow: str = ""
 		self.dropRow: str = ""
 		self.unread: set[str] = set()

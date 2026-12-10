@@ -355,6 +355,10 @@ class SettingsPanel:
 		field(generation, 7, "Min P", self.minP)
 		section(generation, 8, "Shell commands")
 		toggle(generation, 9, "Sandbox every shell command", self.sandboxShell)
+		section(generation, 11, "Training data")
+		self.saveTrajectories: tk.BooleanVar = tk.BooleanVar(value=self.settings["save_trajectories"])
+		toggle(generation, 12, "Save every finished local reply as a trajectory", self.saveTrajectories)
+		tk.Label(generation, text="Each run is one line of projects/trajectories/<year>-<month>.jsonl: the system prompt, your request, every tool call with its result and the answer, in the chat format fine-tuning tools read. Pictures are left out. Stopped and failed replies are not kept; cloud models are not recorded. To export chats you already have, right-click a chat or project and choose Export for training.", bg=WORKSPACE, fg=MUTED, font=(UI_FONT, 9), wraplength=410, justify="left").grid(row=13, column=1, columnspan=2, sticky="w")
 		tk.Label(generation, text="Commands can change files only in the working folder and the chat's temporary folder. Reading and the network stay open. Installs that write elsewhere fail. Cloud providers' own tools are not covered.", bg=WORKSPACE, fg=MUTED, font=(UI_FONT, 9), wraplength=410, justify="left").grid(row=10, column=0, columnspan=3, sticky="w")
 
 		cloud: tk.Frame = pages["Providers"]
@@ -1170,6 +1174,7 @@ class SettingsPanel:
 			"window_state": state,
 			"remember_chat": remember,
 			"remote_terminals": self.settings["remote_terminals"],
+			"save_trajectories": self.saveTrajectories.get(),
 			"telegram_on": self.telegramOn.get(),
 			"telegram_token": self.telegramToken.get().strip(),
 			"telegram_chats": self.telegramChats.get().strip(),

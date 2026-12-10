@@ -70,6 +70,8 @@ DEFAULTS: dict = {
 	"last_chat": "",
 	"auto_update": True,
 	"sandbox_shell": False,
+	# Keep every finished local run, tool calls and results included, as training data in projects/trajectories.
+	"save_trajectories": False,
 	# The Telegram gateway: on or off, the bot's token, and the chat ids allowed to talk to it, separated by commas.
 	"telegram_on": False,
 	"telegram_token": "",

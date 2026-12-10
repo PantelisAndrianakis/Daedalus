@@ -7,12 +7,12 @@ import tkinter as tk
 from collections import Counter
 from datetime import datetime
 from pathlib import Path
-from tkinter import ttk
+from tkinter import filedialog, ttk
 
 from tools import _board, _notify, _plugin_ui
 
 from chat.conversations import nowIso
-from chat import recall
+from chat import recall, trajectories
 from core.config import CONV_DIR, UI_FONT, validComponent, writeJson
 from ui.theme import EDGE, MUTED, PANEL, SHELL, TEXT, roundedPanel
 
@@ -571,6 +571,19 @@ class Sidebar:
 		draw()
 		self.showDialog(window, entry)
 
+	def exportTraining(self, row: str) -> None:
+		"""Write the chat, or every chat of the project, to a JSONL file of user and assistant turns."""
+		members: set[str] = {item[5:] for item in self.chatList.get_children(row)} if row.startswith("group:") else {row[5:]}
+		chosen: str = filedialog.asksaveasfilename(parent=self.root, title="Export for training", defaultextension=".jsonl", initialfile="daedalus-chats.jsonl", filetypes=[("JSON Lines", "*.jsonl")])
+		if not chosen:
+			return
+		try:
+			written: int = trajectories.export([chat for chat in self.conversations if chat["id"] in members], Path(chosen))
+		except OSError as error:
+			self.prompt("Export for training", f"Cannot write the file: {error}")
+			return
+		self.prompt("Export for training", f"Wrote {written} chat" + ("" if written == 1 else "s") + f" to {chosen}. Each line holds one chat's requests and replies; stopped and failed replies are left out. Saved chats keep no tool calls: switch on Settings, Generation, Training data to record those from now on.")
+
 	def onChatMenu(self, event: tk.Event) -> None:
 		row: str = self.chatList.identify_row(event.y)
 		if not row:
@@ -580,18 +593,21 @@ class Sidebar:
 		if self.chatBusy:
 			labels = ["Statistics"]
 		elif group:
-			labels = ["New conversation", "Statistics"]
+			labels = ["New conversation", "Statistics", "Export for training"]
 			if row[6:]:
 				labels.append("Edit project")
 				labels.append("Task board")
 		else:
-			labels = ["Rename", "Move to...", "Statistics", "Delete"]
+			labels = ["Rename", "Move to...", "Statistics", "Export for training", "Delete"]
 		choice: int | None = self.popup(event.x_root, event.y_root, labels)
 		if choice is None:
 			return
 		action: str = labels[choice]
 		if action == "Statistics":
 			self.showStatistics(row)
+			return
+		if action == "Export for training":
+			self.exportTraining(row)
 			return
 		if group:
 			if action == "New conversation":

@@ -28,7 +28,7 @@ from core.system import SYSTEM
 
 from chat.usage import Usage
 from chat.conversations import nowIso
-from chat import schedules
+from chat import schedules, trajectories
 from chat import recall
 from chat.memory import PRIVATE_RE, apiMessages, chatTokens, compactCut, summarize
 from chat.providers import cliAnswer, cliCommand, cliError, cliPrompt, endTree
@@ -169,6 +169,9 @@ def streamChat(messages: list[dict], stopEvent: threading.Event, onDelta: Callab
 			messages = messages[:-1] + [dict(messages[-1], content=requestText + "\nPossible path boundaries: " + json.dumps(paths, ensure_ascii=False))]
 
 	messages = messages.copy()
+	if "trajectory" in services:
+		# The run as the model sees it; the list grows with every tool call and result.
+		services["trajectory"]["messages"] = messages
 	if messages and messages[0]["role"] == "system":
 		messages[0] = dict(messages[0], content=messages[0]["content"] + "\n" + policy)
 	else:
@@ -256,6 +259,8 @@ def streamChat(messages: list[dict], stopEvent: threading.Event, onDelta: Callab
 		timings: dict = {}
 		offered: set[str] = coding_tools.offered(active, desktop)
 		payload: dict = {"messages": messages, "stream": True, "tools": [tool for tool in coding_tools.TOOLS if tool["function"]["name"] in offered], "parallel_tool_calls": parallel}
+		if "trajectory" in services:
+			services["trajectory"]["tools"] = payload["tools"]
 		body: bytes = json.dumps(payload).encode("utf-8")
 		estimate: int = len(body) // 4
 		services["context_usage"] = lambda: f"Estimated input {estimate} tokens from request bytes. Remaining before output: {max(0, contextSize - estimate) if contextSize else 'unknown'}."
@@ -478,6 +483,10 @@ class ChatGeneration:
 		# Resolved per call so a chat moved to another project mid-run writes to its current project.
 		if self.settings.get("memory"):
 			runtime["remember"] = lambda fact, forget: recall.remember(self.chatPath(conversation["id"]).parent.name, conversation["id"], fact, forget)
+		# Filled by streamChat and written by onChatDone. Cloud CLIs run their own loop, which Daedalus does not see.
+		self.trajectory = {} if self.settings.get("save_trajectories") and model == LOCAL_MODEL else None
+		if self.trajectory is not None:
+			runtime["trajectory"] = self.trajectory
 		runtime["text_to_speech"] = lambda text, target: voice.speak(text, self.settings["speak_voice"], target, self.stopEvent)
 		runtime["schedule"] = lambda action, prompt, when, number: schedules.manage(self.chatPath(conversation["id"]).parent.name, action, prompt, when, number)
 		self.permissionButton.state(["disabled"])
@@ -1088,6 +1097,15 @@ class ChatGeneration:
 				reply["content"] = str(value[3])
 		conversation["updated"] = nowIso()
 		self.saveConversation(conversation)
+		run: dict | None = self.trajectory
+		self.trajectory = None
+		if run and run.get("messages") and not value[3] and not self.stopEvent.is_set() and reply["content"]:
+			# The reply holds the thinking of every turn; the turns before the last already carry theirs.
+			earlier: str = "".join(message.get("reasoning_content", "") for message in run["messages"] if message["role"] == "assistant")
+			try:
+				trajectories.record(conversation["id"], reply.get("model", ""), run["messages"], run.get("tools", []), reply["content"], reply["reasoning"].removeprefix(earlier))
+			except OSError as error:
+				_logs.failure("daedalus", "Cannot save the trajectory", error)
 		if self.gatewayTurn == conversation["id"]:
 			self.gatewayTurn = ""
 			if self.gateway is not None and "telegram" in conversation:
