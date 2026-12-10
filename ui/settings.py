@@ -862,7 +862,7 @@ class SettingsPanel:
 			view.insert("end", f"Cannot read the memory store: {error}", "muted")
 			view.configure(state="disabled")
 			return
-		view.insert("end", f"{held.get('message', 0):,} pieces of chat, {held.get('fact', 0):,} facts, {held.get('wiki', 0):,} wiki pages. {held['vectors']:,} can be found by meaning.\n", "muted")
+		view.insert("end", f"{held.get('message', 0):,} pieces of chat, {held.get('fact', 0):,} facts, {held.get('wiki', 0):,} wiki pages, {held.get('episode', 0):,} chat records. {held['vectors']:,} can be found by meaning.\n", "muted")
 		if not rows:
 			view.insert("end", "\nNo facts or wiki pages yet. Facts are noted after replies while the local model runs; a project's wiki is written once it has four facts.", "muted")
 		project: str | None = None
@@ -874,6 +874,9 @@ class SettingsPanel:
 				title, _line, body = text.partition("\n")
 				view.insert("end", title + "\n", "title")
 				view.insert("end", body.strip() + "\n")
+			elif kind == "episode":
+				view.insert("end", "Chat: " + role + "\n", "title")
+				view.insert("end", text + "\n")
 			else:
 				view.insert("end", "\u2022 " + text)
 				view.insert("end", "  saved" if role == "saved" else f"  learned, trust {trust:.0%}", "muted")

@@ -48,6 +48,11 @@ HALF_LIFE: float = 90.0
 WEEK: float = 7 * 86400.0
 # New facts a project needs before its wiki is written again.
 WIKI_EVERY: int = 4
+# Messages a chat needs before it gets an episode record, and how many more before the record is written again.
+EPISODE_FIRST: int = 4
+EPISODE_EVERY: int = 6
+# A new chat is told where the project's last chat stood only while that is this recent, in days.
+EPISODE_FRESH: float = 30.0
 STOP_WORDS: set[str] = set("the and for that this with from what have make would could your more want about there should please into then than them they will just like some when where which while been being does also only very much many such here each other were was are not but can you our out how why who its has had did use using need add get got let too any all one two new now yes".split())
 
 SCHEMA: str = """
@@ -59,7 +64,7 @@ CREATE TRIGGER IF NOT EXISTS memories_removed AFTER DELETE ON memories BEGIN INS
 CREATE TABLE IF NOT EXISTS chats(chat TEXT PRIMARY KEY, indexed INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS meta(name TEXT PRIMARY KEY, value TEXT NOT NULL);
 """
-# kind is "message" (role user or assistant, position its index in the chat), "fact" (role saved or learned) or "wiki" (role is the page title).
+# kind is "message" (role user or assistant, position its index in the chat), "fact" (role saved or learned), "wiki" (role is the page title) or "episode" (one per chat, role is the chat's title: what was asked, done and left open).
 # vector is the float16 embedding, NULL while it waits for the embedder and empty when the text could not be embedded.
 
 _db: sqlite3.Connection | None = None
@@ -157,8 +162,9 @@ def deleteChat(chatId: str) -> None:
 	global _matrix
 	with LOCK:
 		db: sqlite3.Connection = connect()
-		db.execute("DELETE FROM memories WHERE kind = 'message' AND chat = ?", (chatId,))
+		db.execute("DELETE FROM memories WHERE kind IN ('message', 'episode') AND chat = ?", (chatId,))
 		db.execute("DELETE FROM chats WHERE chat = ?", (chatId,))
+		db.execute("DELETE FROM meta WHERE name = ?", ("episode:" + chatId,))
 		db.commit()
 		_matrix = None
 
@@ -411,7 +417,7 @@ def find(query: str, chatId: str = "", skip: set[int] | None = None, limit: int 
 			if skip and rowId in skip:
 				continue
 			row: tuple | None = db.execute("SELECT kind, project, chat, role, text, created, used, trust FROM memories WHERE id = ?", (rowId,)).fetchone()
-			if row is None or (row[0] == "message" and row[2] == chatId) or (project and row[1].casefold() != project.casefold()):
+			if row is None or (row[0] in ("message", "episode") and row[2] == chatId) or (project and row[1].casefold() != project.casefold()):
 				continue
 			# A vector hit already passed its gate (the + 1 above). A hit by words alone must share two of the request's words (shared, which a caller with a long noisy query raises), or its only one.
 			if gated and score < 1:
@@ -421,7 +427,7 @@ def find(query: str, chatId: str = "", skip: set[int] | None = None, limit: int 
 			weight: float = 1.0
 			if row[0] == "fact":
 				weight = 1.3 * (0.5 + row[7])
-			elif row[0] == "wiki":
+			elif row[0] in ("wiki", "episode"):
 				weight = 1.2
 			score = (score % 1 + (0.02 if score >= 1 else 0)) * weight * (0.5 + 0.5 * math.pow(2, -(now - row[6]) / 86400 / HALF_LIFE))
 			found.append({"id": rowId, "kind": row[0], "project": row[1], "chat": row[2], "role": row[3], "text": row[4], "created": row[5], "trust": row[7], "score": score})
@@ -437,6 +443,13 @@ def notes(chatId: str, project: str, request: str, titles: dict[str, str], seen:
 		rules: list[tuple] = connect().execute("SELECT id, text FROM memories WHERE kind = 'fact' AND role = 'learned' AND project = ? AND project != '' AND trust >= ? ORDER BY trust DESC, used DESC LIMIT ?", (project, RULE_TRUST, RULE_LIMIT)).fetchall()
 	lines: list[str] = [text for _rowId, text in pinned] + ["About the user, learned: " + text for _rowId, text in profile] + ["Rule of this project, learned from the user: " + text for _rowId, text in rules]
 	found: list[dict] = find(request, chatId, seen | {rowId for rowId, _text in pinned + profile + rules})
+	with LOCK:
+		# Once per chat: where the project's work last stood, so a new chat can pick it up.
+		latest: tuple | None = connect().execute("SELECT id, role, text, created FROM memories WHERE kind = 'episode' AND project = ? AND project != '' AND chat != ? AND created > ? ORDER BY created DESC LIMIT 1", (project, chatId, time.time() - EPISODE_FRESH * 86400)).fetchone()
+	if latest is not None and latest[0] not in seen:
+		seen.add(latest[0])
+		lines.append(f"Latest earlier chat of this project, \"{latest[1]}\", {datetime.fromtimestamp(latest[3]).date()}: " + latest[2])
+		found = [item for item in found if item["id"] != latest[0]]
 	GIVEN[chatId] = [rowId for rowId, _text in profile + rules] + [item["id"] for item in found if item["kind"] == "fact" and item["role"] == "learned"]
 	for item in found:
 		seen.add(item["id"])
@@ -444,6 +457,8 @@ def notes(chatId: str, project: str, request: str, titles: dict[str, str], seen:
 			lines.append("Learned earlier, may be outdated: " + item["text"])
 		elif item["kind"] == "wiki":
 			lines.append(f"Wiki of project {item['project']}: " + item["text"][:700])
+		elif item["kind"] == "episode":
+			lines.append(f"Record of chat \"{item['role']}\" in {item['project'] or 'no project'}, {datetime.fromtimestamp(item['created']).date()}: " + item["text"])
 		else:
 			who: str = "user wrote" if item["role"] == "user" else "assistant answered"
 			lines.append(f"Chat \"{titles.get(item['chat'], 'untitled')}\" in {item['project']}, {datetime.fromtimestamp(item['created']).date()}, {who}: " + item["text"][:500])
@@ -479,6 +494,30 @@ def search(query: str, project: str, limit: int) -> str:
 		label: str = item["kind"] if item["kind"] != "message" else item["role"]
 		hits.append(f"{item['project'] or 'general'} | {label} | {datetime.fromtimestamp(item['created']).date()} | " + " ".join(item["text"][:320].split()))
 	return "\n".join(hits) or "No matching memories."
+
+def episodeDue(chatId: str, messages: int) -> bool:
+	"""Whether a chat of this many messages should get its record written, or written again."""
+	written: int = int(meta("episode:" + chatId) or 0)
+	return messages >= EPISODE_FIRST and (not written or messages - written >= EPISODE_EVERY)
+
+def storeEpisode(project: str, chatId: str, title: str, text: str, messages: int) -> bool:
+	"""Keep the record of one chat, in place of its earlier one: what was asked, what was done, how it ended and what is open."""
+	global _matrix
+	text = " ".join(text.split())[:900]
+	kept: bool = len(text) >= 40 and not PRIVATE_RE.search(text) and "```" not in text
+	now: float = time.time()
+	with LOCK:
+		db: sqlite3.Connection = connect()
+		if kept:
+			db.execute("DELETE FROM memories WHERE kind = 'episode' AND chat = ?", (chatId,))
+			db.execute("INSERT INTO memories(kind, project, chat, position, role, text, created, used) VALUES ('episode', ?, ?, 0, ?, ?, ?, ?)", (project, chatId, title[:80], text, now, now))
+			db.commit()
+			_matrix = None
+	# Counted even when nothing usable came back, so the model is not asked again after every reply.
+	meta("episode:" + chatId, str(messages))
+	if kept:
+		PENDING.set()
+	return kept
 
 def wikiDue(project: str) -> str:
 	"""The notes to write a project's wiki from, or '' while too little is new."""
@@ -522,7 +561,7 @@ def purge() -> None:
 		db.execute("DELETE FROM memories")
 		db.execute("DELETE FROM chats")
 		# How many facts each wiki was written from: without it a new wiki would wait for facts that are gone.
-		db.execute("DELETE FROM meta WHERE name LIKE 'wiki:%'")
+		db.execute("DELETE FROM meta WHERE name LIKE 'wiki:%' OR name LIKE 'episode:%'")
 		db.commit()
 		_matrix = None
 
@@ -600,6 +639,16 @@ if __name__ == "__main__":
 	learn("Beta", "d", ["The build file for the docs lives in the tools folder."])
 	assert not pastFix("Exit 1\nbuild of docs target crashed: segmentation fault in file main.c line 2200", "e", set())
 	assert not pastFix("Exit 0\nModuleNotFoundError pytest fails", "e", set()) and not pastFix("Tool failed: Plan mode is on: pytest fails ModuleNotFoundError", "e", set()) and not pastFix("Exit 1\nzzz qqq", "e", set())
+	assert not episodeDue("f", 3) and episodeDue("f", 4) and storeEpisode("Beta", "f", "Renderer rewrite", "Asked to rewrite the shadow renderer. Done: cascades merged into one pass. Left open: the Vulkan path still flickers.", 4) and not episodeDue("f", 9) and episodeDue("f", 10)
+	assert not storeEpisode("Beta", "f", "Renderer rewrite", "short", 10) and counts()["episode"] == 1
+	# A new chat of the project is told once where work stood; the chat itself is not told its own record.
+	assert any("Vulkan path still flickers" in line for line in notes("g", "Beta", "anything at all here", {}, seen)) and not any("Vulkan" in line for line in notes("g", "Beta", "anything at all here", {}, seen)) and not any("Vulkan" in line for line in notes("f", "Beta", "why does the vulkan renderer flicker", {}, set()))
+	assert any(line.startswith("Record of chat") for line in notes("h", "Other project", "why does the vulkan shadow renderer flicker", {}, set()))
+	# A record from two months ago is still found by a request about it, but is no longer told to every new chat.
+	connect().execute("UPDATE memories SET created = created - 60 * 86400 WHERE kind = 'episode'")
+	assert not any("Vulkan" in line for line in notes("i", "Beta", "anything at all here", {}, set())) and any(line.startswith("Record of chat") for line in notes("i", "Beta", "why does the vulkan shadow renderer flicker", {}, set()))
+	deleteChat("f")
+	assert "episode" not in counts() and episodeDue("f", 4)
 	deleteChat("a")
 	assert not find("sandbox crashes startup", "b") and counts()["fact"] == 11
 	close()

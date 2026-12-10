@@ -2,7 +2,7 @@ import threading
 from pathlib import Path
 
 NAME: str = "search_memory"
-DESCRIPTION: str = "Search long-term memory: saved and learned facts, wiki pages and the messages of every earlier chat, by words and by meaning. Results are shared with the active provider."
+DESCRIPTION: str = "Search long-term memory: saved and learned facts, wiki pages, the record of each earlier chat (what was asked, done and left open) and the messages of every earlier chat, by words and by meaning. Results are shared with the active provider."
 PARAMETERS: dict = {
 	"query": ("string", "What to look for, as words or a question"),
 	"project": ("string?", "Restrict to a project name or Ungrouped"),
