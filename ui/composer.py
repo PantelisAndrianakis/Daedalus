@@ -427,6 +427,7 @@ class Composer:
 		self.view.tag_bind("activityRow", "<Leave>", lambda event: self.view.configure(cursor="arrow"))
 		self.view.tag_bind("activityRow", "<Button-1>", self.toggleActivity)
 		self.view.tag_configure("stats", foreground="#8a8f98", font=(UI_FONT, 8))
+		self.view.tag_configure("replyAction", foreground="#8a8f98", font=(UI_FONT, 8), spacing1=2, spacing3=8)
 		self.view.tag_configure("code", font=(MONO_FONT, 10), background="#17171d", lmargin1=24, lmargin2=24)
 		self.view.tag_configure("inlinecode", font=(MONO_FONT, 10), background="#282833")
 		self.view.tag_configure("bold", font=(UI_FONT, 11, "bold"))
@@ -615,7 +616,6 @@ class Composer:
 		# The second press of a double-click lands here, not on <Button-1>, so it cannot stop the reply it just sent.
 		self.sendButton.bind("<Double-Button-1>", lambda event: "break")
 		ttk.Checkbutton(side, text="Thinking", style="Tool.TCheckbutton", cursor="hand2", variable=self.showThinking, command=self.onToggleThinking).pack(side="right", padx=8)
-		self.retryButton: ttk.Button = ttk.Button(side, text="↻  Regenerate", style="Tool.TButton", cursor="hand2", command=self.regenerate)
 		ttk.Style(side).configure("Attach.Tool.TButton", font=(UI_FONT, 13), padding=(6, 1))
 		attach: ttk.Button = ttk.Button(side, text="+", style="Attach.Tool.TButton", cursor="hand2", command=self.attachImage)
 		attach.pack(side="left")
@@ -798,14 +798,12 @@ class Composer:
 			self.findBar.place_forget()
 			if self.findTools.winfo_manager():
 				self.hideFind()
-			self.retryButton.pack_forget()
 			self.transcriptScroll.pack_forget()
 			self.welcome.place(relx=0.5, rely=0.5, y=-(self.composer.winfo_reqheight() + 24) // 2, anchor="center")
 			self.welcome.lift()
 		else:
 			self.welcome.place_forget()
 			self.findBar.place(relx=1.0, x=-26, y=6, anchor="ne")
-			self.retryButton.pack(side="right")
 			self.transcriptScroll.pack(side="right", fill="y", before=self.view)
 		summary: dict | None = self.current.get("summary")
 		for index, message in enumerate(self.current["messages"]):
@@ -995,6 +993,9 @@ class Composer:
 				self.view.tag_add("user", "end-2c")
 				self.view.insert("end", "\n", ("user",))
 				self.resizeBubbles(bubble)
+				# A request left without a reply, after a restart or a failed start, can be sent again.
+				if message is self.current["messages"][-1] and not self.chatBusy:
+					self.replyActions(message)
 			return
 		live: bool = self.chatBusy and message is self.busyChat["messages"][-1]
 		grouped: bool = live or bool(message.get("actions")) or bool(self.showThinking.get() and message.get("reasoning"))
@@ -1013,6 +1014,36 @@ class Composer:
 				previousCapture = url
 		if message.get("stats") and (not grouped or message["stats"].lower().startswith(("error", "stopped"))):
 			self.view.insert("end", message["stats"] + "\n", ("stats",))
+		if not live:
+			self.replyActions(message)
+
+	def replyActions(self, message: dict) -> None:
+		"""The small row under a message: Copy for a reply with text, and Regenerate under the last message of the chat."""
+		mine: bool = message["role"] == "user"
+		tags: tuple = ("user" if mine else "assistant", "replyAction")
+		links: list[tuple[str, str]] = [("Copy", f"replyCopy{id(message)}")] if message["content"].strip() and not mine else []
+		if message is self.current["messages"][-1]:
+			links.append(("\u21bb Regenerate", "replyRetry"))
+		if not links:
+			return
+
+		def copy(event: tk.Event, link: str = links[0][1]) -> str:
+			self.root.clipboard_clear()
+			self.root.clipboard_append(message["content"].strip())
+			self.view.configure(state="normal")
+			first, last = self.view.tag_ranges(link)[:2]
+			self.view.insert(first, "Copied", self.view.tag_names(first))
+			self.view.delete(f"{first}+6c", f"{last}+6c")
+			self.view.configure(state="disabled")
+			return "break"
+
+		for number, (label, link) in enumerate(links):
+			self.view.tag_bind(link, "<Button-1>", copy if label == "Copy" else lambda event: self.regenerate() or "break")
+			self.view.tag_bind(link, "<Enter>", lambda event, link=link: (self.view.configure(cursor="hand2"), self.view.tag_configure(link, foreground=TEXT)))
+			self.view.tag_bind(link, "<Leave>", lambda event, link=link: (self.view.configure(cursor="xterm"), self.view.tag_configure(link, foreground="")))
+			self.view.insert("end", "     " if number else "", tags)
+			self.view.insert("end", label, (*tags, link))
+		self.view.insert("end", "\n", tags)
 
 	def replyImage(self, target: str) -> bool:
 		"""Show an image file a reply points at with ![name](path); False leaves the line as text. Only files on this computer: an address would be fetched from wherever the model chose."""
