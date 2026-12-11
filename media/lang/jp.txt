@@ -739,3 +739,5 @@ A newer version of Daedalus is available ({0}). Install it now?\n\nFiles of Daed
 stopped=停止
 redirected=方向転換
 error: {0}=エラー: {0}
+LoRA adapter (optional)=LoRA アダプター（任意）
+Presence penalty=プレゼンスペナルティ

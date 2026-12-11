@@ -11,7 +11,7 @@ import tkinter as tk
 import webbrowser
 from collections.abc import Callable
 from pathlib import Path
-from tkinter import font, ttk
+from tkinter import filedialog, font, ttk
 
 from urllib.parse import urlsplit
 
@@ -23,7 +23,7 @@ from core import server as localServer
 from chat import recall, schedules
 from chat.providers import cliModels
 from core.config import CLI_INSTALL, CLI_LOGIN, CLI_SHAPES, DEFAULTS, HERE, IS_WINDOWS, KV_TYPES, LOCAL_MODEL, LOCAL_PROVIDER, MEDIA_MODELS, mediaModels, sizeLabel, MODEL_REPOS, NO_MMPROJ, PRESETS, UI_FONT, saveSettings, writeJson
-from core.models import ensureModel, isMmproj, lookupModel, missingModel, modelChoices, parseRepo, repoFiles, safeFiles, splitParts
+from core.models import ensureModel, isMmproj, lookupModel, missingModel, modelChoices, parseRepo, repoDir, repoFiles, safeFiles, splitParts
 from core.embedder import EMBED_MODELS
 from core.server import setPort
 from core.system import SYSTEM, describeSystem, detectSystem, recommendPreset
@@ -221,6 +221,8 @@ class SettingsPanel:
 		self.topP: tk.DoubleVar = tk.DoubleVar(value=self.settings["top_p"])
 		self.topK: tk.IntVar = tk.IntVar(value=self.settings["top_k"])
 		self.minP: tk.DoubleVar = tk.DoubleVar(value=self.settings["min_p"])
+		self.presencePenalty: tk.DoubleVar = tk.DoubleVar(value=self.settings["presence_penalty"])
+		self.loraFile: tk.StringVar = tk.StringVar(value=self.settings["lora_file"])
 		self.compactAt: tk.IntVar = tk.IntVar(value=self.settings["compact_at"])
 		self.extraArgs: tk.StringVar = tk.StringVar(value=self.settings["extra_args"])
 		self.modelsDir: tk.StringVar = tk.StringVar(value=self.settings["models_dir"])
@@ -286,6 +288,16 @@ class SettingsPanel:
 		ttk.Button(local, text="Download", style="Action.TButton", command=self.prepareModel).grid(row=2, column=2, padx=(8, 0), sticky="ew")
 		field(local, 3, "Models folder", self.modelsDir).grid_configure(columnspan=1)
 		ttk.Button(local, text="Browse", style="Action.TButton", command=self.browse, cursor="hand2").grid(row=3, column=2, padx=(8, 0), sticky="ew")
+		field(local, 4, "LoRA adapter (optional)", self.loraFile).grid_configure(columnspan=1)
+
+		def browseLora() -> None:
+			folder: str = repoDir(self.modelsDir.get(), self.repo.get())
+			path: str = filedialog.askopenfilename(parent=root, title=lang.tr("LoRA adapter (optional)"), initialdir=folder if os.path.isdir(folder) else None, filetypes=[("GGUF", "*.gguf")])
+			if path:
+				# A file beside the model is kept by name, so the setting survives moving the models folder.
+				self.loraFile.set(os.path.basename(path) if os.path.dirname(os.path.abspath(path)) == os.path.abspath(folder) else os.path.normpath(path))
+
+		ttk.Button(local, text="Browse", style="Action.TButton", command=browseLora, cursor="hand2").grid(row=4, column=2, padx=(8, 0), sticky="ew")
 		section(local, 5, "Vision")
 		self.mmprojBox: ttk.Combobox = field(local, 6, "Vision projector", self.mmprojFile, [])
 		toggle(local, 7, "Load vision for image attachments", self.loadVision)
@@ -392,26 +404,27 @@ class SettingsPanel:
 		field(generation, 5, "Top P", self.topP)
 		field(generation, 6, "Top K", self.topK)
 		field(generation, 7, "Min P", self.minP)
-		section(generation, 8, "Shell commands")
-		toggle(generation, 9, "Sandbox every shell command", self.sandboxShell)
-		section(generation, 11, "Training data")
+		field(generation, 8, "Presence penalty", self.presencePenalty)
+		section(generation, 9, "Shell commands")
+		toggle(generation, 10, "Sandbox every shell command", self.sandboxShell)
+		section(generation, 12, "Training data")
 		self.saveTrajectories: tk.BooleanVar = tk.BooleanVar(value=self.settings["save_trajectories"])
-		toggle(generation, 12, "Save every finished local reply as a trajectory", self.saveTrajectories)
-		tk.Label(generation, text="Each run is one line of projects/trajectories/<year>-<month>.jsonl: the system prompt, your request, every tool call with its result and the answer, in the chat format fine-tuning tools read. Pictures are left out. Stopped and failed replies are not kept; cloud models are not recorded. To export chats you already have, right-click a chat or project and choose Export.", bg=WORKSPACE, fg=MUTED, font=(UI_FONT, 9), wraplength=410, justify="left").grid(row=13, column=1, columnspan=2, sticky="w")
-		tk.Label(generation, text="Commands can change files only in the working folder and the chat's temporary folder. Reading and the network stay open. Installs that write elsewhere fail. Cloud providers' own tools are not covered.", bg=WORKSPACE, fg=MUTED, font=(UI_FONT, 9), wraplength=410, justify="left").grid(row=10, column=0, columnspan=3, sticky="w")
-		section(generation, 14, "Hooks")
-		tk.Label(generation, text="Your own commands, run when something happens in a chat: before or after a tool call (PreToolUse, PostToolUse, PostToolUseFailure), when you send a message (UserPromptSubmit), when a chat starts (SessionStart), before compaction (PreCompact) and when a reply ends (Stop). Write them in hooks/hooks.json in the folder below, in the format Claude Code plugins use; commands run in Bash as you. A hook that exits with an error blocks the step. After every change to the file, press Trust: a file changed by anything else does not run.", bg=WORKSPACE, fg=MUTED, font=(UI_FONT, 9), wraplength=410, justify="left").grid(row=15, column=1, columnspan=2, sticky="w")
+		toggle(generation, 13, "Save every finished local reply as a trajectory", self.saveTrajectories)
+		tk.Label(generation, text="Each run is one line of projects/trajectories/<year>-<month>.jsonl: the system prompt, your request, every tool call with its result and the answer, in the chat format fine-tuning tools read. Pictures are left out. Stopped and failed replies are not kept; cloud models are not recorded. To export chats you already have, right-click a chat or project and choose Export.", bg=WORKSPACE, fg=MUTED, font=(UI_FONT, 9), wraplength=410, justify="left").grid(row=14, column=1, columnspan=2, sticky="w")
+		tk.Label(generation, text="Commands can change files only in the working folder and the chat's temporary folder. Reading and the network stay open. Installs that write elsewhere fail. Cloud providers' own tools are not covered.", bg=WORKSPACE, fg=MUTED, font=(UI_FONT, 9), wraplength=410, justify="left").grid(row=11, column=0, columnspan=3, sticky="w")
+		section(generation, 15, "Hooks")
+		tk.Label(generation, text="Your own commands, run when something happens in a chat: before or after a tool call (PreToolUse, PostToolUse, PostToolUseFailure), when you send a message (UserPromptSubmit), when a chat starts (SessionStart), before compaction (PreCompact) and when a reply ends (Stop). Write them in hooks/hooks.json in the folder below, in the format Claude Code plugins use; commands run in Bash as you. A hook that exits with an error blocks the step. After every change to the file, press Trust: a file changed by anything else does not run.", bg=WORKSPACE, fg=MUTED, font=(UI_FONT, 9), wraplength=410, justify="left").grid(row=16, column=1, columnspan=2, sticky="w")
 		self.hooksNote: tk.Label = tk.Label(generation, bg=WORKSPACE, fg=TEXT, font=(UI_FONT, 9), wraplength=410, justify="left")
-		self.hooksNote.grid(row=16, column=1, columnspan=2, sticky="w", pady=(6, 2))
+		self.hooksNote.grid(row=17, column=1, columnspan=2, sticky="w", pady=(6, 2))
 		hookButtons: tk.Frame = tk.Frame(generation, bg=WORKSPACE)
-		hookButtons.grid(row=17, column=1, columnspan=2, sticky="w")
+		hookButtons.grid(row=18, column=1, columnspan=2, sticky="w")
 		ttk.Button(hookButtons, text="Open folder", style="Action.TButton", cursor="hand2", command=self.openHooks).pack(side="left")
 		ttk.Button(hookButtons, text="Trust", style="Action.TButton", cursor="hand2", command=self.trustHooks).pack(side="left", padx=6)
 		self.refreshHooks()
-		section(generation, 18, "Approvals")
+		section(generation, 19, "Approvals")
 		self.autoReview: tk.BooleanVar = tk.BooleanVar(value=self.settings["auto_review"])
-		toggle(generation, 19, "Let the local model approve routine actions", self.autoReview)
-		tk.Label(generation, text="In Ask first mode, each action that would ask you is first shown to the local model with your request. Routine work inside the project, such as editing files or running tests, runs without asking; deleting, installing, sending data, commits, anything outside the project and anything unclear still comes to you, with the reviewer's reason. It needs the local model running and adds a short wait per action. A model can be fooled, so this is less safe than answering yourself.", bg=WORKSPACE, fg=MUTED, font=(UI_FONT, 9), wraplength=410, justify="left").grid(row=20, column=1, columnspan=2, sticky="w")
+		toggle(generation, 20, "Let the local model approve routine actions", self.autoReview)
+		tk.Label(generation, text="In Ask first mode, each action that would ask you is first shown to the local model with your request. Routine work inside the project, such as editing files or running tests, runs without asking; deleting, installing, sending data, commits, anything outside the project and anything unclear still comes to you, with the reviewer's reason. It needs the local model running and adds a short wait per action. A model can be fooled, so this is less safe than answering yourself.", bg=WORKSPACE, fg=MUTED, font=(UI_FONT, 9), wraplength=410, justify="left").grid(row=21, column=1, columnspan=2, sticky="w")
 
 		cloud: tk.Frame = pages["Providers"]
 		section(cloud, 0, "Chat model")
@@ -1327,6 +1340,8 @@ class SettingsPanel:
 			"top_p": float(self.topP.get()),
 			"top_k": int(self.topK.get()),
 			"min_p": float(self.minP.get()),
+			"presence_penalty": float(self.presencePenalty.get()),
+			"lora_file": self.loraFile.get().strip(),
 			"optimize_keep": int(self.optimizeKeep.get()),
 			"compact_at": int(self.compactAt.get()),
 			"llama_tag": self.llamaTag.get().strip(),

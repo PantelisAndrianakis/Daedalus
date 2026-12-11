@@ -739,3 +739,5 @@ A newer version of Daedalus is available ({0}). Install it now?\n\nFiles of Daed
 stopped=остановлено
 redirected=перенаправлено
 error: {0}=ошибка: {0}
+LoRA adapter (optional)=Адаптер LoRA (необязательно)
+Presence penalty=Штраф за присутствие

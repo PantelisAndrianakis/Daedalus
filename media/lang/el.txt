@@ -739,3 +739,5 @@ A newer version of Daedalus is available ({0}). Install it now?\n\nFiles of Daed
 stopped=διακόπηκε
 redirected=ανακατευθύνθηκε
 error: {0}=σφάλμα: {0}
+LoRA adapter (optional)=Προσαρμογέας LoRA (προαιρετικό)
+Presence penalty=Ποινή παρουσίας

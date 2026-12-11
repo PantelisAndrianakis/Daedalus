@@ -100,6 +100,8 @@ DEFAULTS: dict = {
 	"repo": "MobiusDevelopment/Qwen4-35B-A3B-Uncensored-A8E4-128K",
 	"model_file": "Qwen4-35B-A3B-Uncensored-A8E4.gguf",
 	"mmproj_file": "mmproj-Q8_0.gguf",
+	# A LoRA adapter in GGUF form, applied on top of the model: a full path, or a file name beside the model. Empty for none.
+	"lora_file": "",
 	"models_dir": "models",  # Relative paths are inside the Daedalus folder
 	"preset": AUTO_PRESET,
 	"ctx": 4096,
@@ -111,6 +113,8 @@ DEFAULTS: dict = {
 	"top_p": 0.95,
 	"top_k": 20,
 	"min_p": 0.0,
+	# 0 is off; above it the model is pushed away from words it already used.
+	"presence_penalty": 0.0,
 	# Optimize keeps the largest context that runs at least this percent of the fastest speed it measured.
 	"optimize_keep": 90,
 	# A local chat past this percent of the server's context gets its older messages summarized.

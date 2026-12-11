@@ -102,12 +102,16 @@ def serverArgs(settings: dict) -> list[str]:
 	args: list[str] = [findServer(settings["llama_tag"]), "-m", os.path.join(folder, settings["model_file"]), sizeFlag, str(settings["ctx"])]
 	if settings["mmproj_file"] and settings["load_vision"]:
 		args += ["--mmproj", os.path.join(folder, settings["mmproj_file"])]
+	lora: str = settings["lora_file"] if os.path.isabs(settings["lora_file"]) else os.path.join(folder, settings["lora_file"])
+	# A missing file is left out, so a moved adapter does not keep the model from starting.
+	if settings["lora_file"] and os.path.isfile(lora):
+		args += ["--lora", lora]
 	presetArgs: list[str] = shlex.split(settings["preset_args"], posix=False)
 	if settings["threads"] > 0:
 		args += ["-t", str(settings["threads"])]
 	elif "--cpu-moe" in presetArgs:
 		args += ["-t", str(SYSTEM.get("cores", 8))]  # Experts run on the CPU: one thread per physical core
-	sampling: list[str] = ["--temp", str(settings["temperature"]), "--top-p", str(settings["top_p"]), "--top-k", str(settings["top_k"]), "--min-p", str(settings["min_p"])]
+	sampling: list[str] = ["--temp", str(settings["temperature"]), "--top-p", str(settings["top_p"]), "--top-k", str(settings["top_k"]), "--min-p", str(settings["min_p"]), "--presence-penalty", str(settings["presence_penalty"])]
 	server: list[str] = ["-ctk", settings["kv_cache"], "-ctv", settings["kv_cache"], "--port", str(settings["port"])]
 	return args + presetArgs + COMMON_ARGS + server + sampling + shlex.split(settings["extra_args"], posix=False)
 
