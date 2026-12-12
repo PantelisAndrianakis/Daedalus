@@ -107,6 +107,10 @@ GGUF_SIZES: dict[int, int] = {0: 1, 1: 1, 2: 2, 3: 2, 4: 4, 5: 4, 6: 4, 7: 1, 10
 
 def ggufContextLength(path: str) -> int:
 	"""The model's trained context (<arch>.context_length) from the GGUF header, or 0 if unknown."""
+	return ggufNumber(path, "context_length")
+
+def ggufNumber(path: str, name: str) -> int:
+	"""A whole number the GGUF header stores as <arch>.<name>, or 0 if it is not there."""
 	try:
 		with open(path, "rb") as f:
 			if f.read(4) != b"GGUF":
@@ -118,7 +122,7 @@ def ggufContextLength(path: str) -> int:
 				valueType: int = struct.unpack("<I", f.read(4))[0]
 				if key == "general.architecture" and valueType == 8:
 					arch = f.read(struct.unpack("<Q", f.read(8))[0]).decode("utf-8")
-				elif key == f"{arch}.context_length" and valueType in (4, 10):
+				elif key == f"{arch}.{name}" and valueType in (4, 10):
 					return struct.unpack("<I" if valueType == 4 else "<Q", f.read(GGUF_SIZES[valueType]))[0]
 				else:
 					skipGgufValue(f, valueType)

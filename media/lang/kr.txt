@@ -741,3 +741,5 @@ redirected=방향 전환됨
 error: {0}=오류: {0}
 LoRA adapter (optional)=LoRA 어댑터 (선택)
 Presence penalty=존재 패널티
+Draft with the model's MTP layer (faster when VRAM is spare)=모델의 MTP 레이어로 미리 예측 (VRAM 여유가 있으면 더 빠름)
+Only for models with an MTP layer. It needs extra VRAM: on a full card it is slower, so lower the context if speed drops. Used at the next Start.=MTP 레이어가 있는 모델에만 적용됩니다. 추가 VRAM이 필요하며, 카드가 가득 차면 오히려 느려지므로 속도가 떨어지면 컨텍스트를 줄이세요. 다음 시작 때 적용됩니다.

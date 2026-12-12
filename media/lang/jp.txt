@@ -741,3 +741,5 @@ redirected=方向転換
 error: {0}=エラー: {0}
 LoRA adapter (optional)=LoRA アダプター（任意）
 Presence penalty=プレゼンスペナルティ
+Draft with the model's MTP layer (faster when VRAM is spare)=モデルの MTP 層で先読みする（VRAM に余裕があれば高速）
+Only for models with an MTP layer. It needs extra VRAM: on a full card it is slower, so lower the context if speed drops. Used at the next Start.=MTP 層を持つモデル専用です。追加の VRAM が必要で、VRAM がいっぱいだと逆に遅くなります。速度が落ちたらコンテキストを減らしてください。次回の開始時に反映されます。

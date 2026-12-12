@@ -741,3 +741,5 @@ redirected=ανακατευθύνθηκε
 error: {0}=σφάλμα: {0}
 LoRA adapter (optional)=Προσαρμογέας LoRA (προαιρετικό)
 Presence penalty=Ποινή παρουσίας
+Draft with the model's MTP layer (faster when VRAM is spare)=Πρόβλεψη με το στρώμα MTP του μοντέλου (ταχύτερα όταν περισσεύει VRAM)
+Only for models with an MTP layer. It needs extra VRAM: on a full card it is slower, so lower the context if speed drops. Used at the next Start.=Μόνο για μοντέλα με στρώμα MTP. Χρειάζεται επιπλέον VRAM: με γεμάτη κάρτα είναι πιο αργό, οπότε μειώστε το context αν πέσει η ταχύτητα. Ισχύει από την επόμενη Εκκίνηση.

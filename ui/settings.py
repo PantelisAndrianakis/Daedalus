@@ -201,6 +201,7 @@ class SettingsPanel:
 		self.mmprojFile: tk.StringVar = tk.StringVar(value=self.settings["mmproj_file"] or NO_MMPROJ)
 		self.localRoles: tk.BooleanVar = tk.BooleanVar(value=self.settings["local_roles"])
 		self.loadVision: tk.BooleanVar = tk.BooleanVar(value=self.settings["load_vision"])
+		self.mtp: tk.BooleanVar = tk.BooleanVar(value=self.settings["mtp"])
 		self.listenModel: tk.StringVar = tk.StringVar(value=self.settings["listen_model"] if self.settings["listen_model"] in voice.LISTEN_MODELS else DEFAULTS["listen_model"] if DEFAULTS["listen_model"] in voice.LISTEN_MODELS else next(iter(voice.LISTEN_MODELS)))
 		# Image and video generation pickers, keyed by mediagen kind.
 		# The name from EMBED_MODELS, or the file name of a model set by hand in settings.json.
@@ -307,18 +308,21 @@ class SettingsPanel:
 		field(local, 10, "Context length", self.ctx)
 		tk.Label(local, text="0 uses the model maximum. Auto treats this value as a minimum.", bg=WORKSPACE, fg=MUTED, font=(UI_FONT, 9), wraplength=350, justify="left").grid(row=11, column=1, columnspan=2, sticky="w")
 
-		section(local, 12, "Agent turns")
-		toggle(local, 13, "Let the local model take turns as planner, worker and reviewer", self.localRoles)
-		tk.Label(local, text="Only the worker uses tools. Planning and review add two model calls per reply.", bg=WORKSPACE, fg=MUTED, font=(UI_FONT, 9), wraplength=410, justify="left").grid(row=14, column=1, columnspan=2, sticky="w")
-		section(local, 15, "Listen")
-		listenBox: ttk.Combobox = field(local, 16, "Speech model", self.listenModel, [f"{name}  ({size})" for name, (repo, revision, size) in voice.LISTEN_MODELS.items()], True)
+		toggle(local, 12, "Draft with the model's MTP layer (faster when VRAM is spare)", self.mtp)
+		tk.Label(local, text="Only for models with an MTP layer. It needs extra VRAM: on a full card it is slower, so lower the context if speed drops. Used at the next Start.", bg=WORKSPACE, fg=MUTED, font=(UI_FONT, 9), wraplength=410, justify="left").grid(row=13, column=1, columnspan=2, sticky="w")
+
+		section(local, 14, "Agent turns")
+		toggle(local, 15, "Let the local model take turns as planner, worker and reviewer", self.localRoles)
+		tk.Label(local, text="Only the worker uses tools. Planning and review add two model calls per reply.", bg=WORKSPACE, fg=MUTED, font=(UI_FONT, 9), wraplength=410, justify="left").grid(row=16, column=1, columnspan=2, sticky="w")
+		section(local, 17, "Listen")
+		listenBox: ttk.Combobox = field(local, 18, "Speech model", self.listenModel, [f"{name}  ({size})" for name, (repo, revision, size) in voice.LISTEN_MODELS.items()], True)
 		listenBox.grid_configure(columnspan=1)
 		self.listenBox: ttk.Combobox = listenBox
 		# The list shows sizes; the variable keeps only the faster-whisper name.
 		listenBox.bind("<<ComboboxSelected>>", lambda event: self.listenModel.set(self.listenModel.get().split("  (")[0]) or self.refreshMediaNotes())
-		ttk.Button(local, text="Download", style="Action.TButton", command=self.downloadListen).grid(row=16, column=2, padx=(8, 0), sticky="ew")
+		ttk.Button(local, text="Download", style="Action.TButton", command=self.downloadListen).grid(row=18, column=2, padx=(8, 0), sticky="ew")
 		self.listenNote: tk.Label = tk.Label(local, bg=WORKSPACE, fg=MUTED, font=(UI_FONT, 9), wraplength=410, justify="left")
-		self.listenNote.grid(row=17, column=1, columnspan=2, sticky="w")
+		self.listenNote.grid(row=19, column=1, columnspan=2, sticky="w")
 		section(local, 24, "Memory")
 		embedBox: ttk.Combobox = field(local, 25, "Embedding model", self.embedModel, [f"{name}  ({size})" for name, (repo, file, size) in EMBED_MODELS.items()], True)
 		embedBox.grid_configure(columnspan=1)
@@ -1360,6 +1364,7 @@ class SettingsPanel:
 			"chat_model": self.chatModel.get(),
 			"cli_models": {tool: variable.get().strip() for tool, variable in self.cliModelVars.items()},
 			"load_vision": self.loadVision.get(),
+			"mtp": self.mtp.get(),
 			"local_roles": self.localRoles.get(),
 			"listen_model": self.listenModel.get(),
 			"speak_replies": self.speakReplies.get(),

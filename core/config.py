@@ -102,6 +102,8 @@ DEFAULTS: dict = {
 	"mmproj_file": "mmproj-Q8_0.gguf",
 	# A LoRA adapter in GGUF form, applied on top of the model: a full path, or a file name beside the model. Empty for none.
 	"lora_file": "",
+	# Draft tokens with the model's own MTP layer. Off by default: it needs spare VRAM and is slower on a full card.
+	"mtp": False,
 	"models_dir": "models",  # Relative paths are inside the Daedalus folder
 	"preset": AUTO_PRESET,
 	"ctx": 4096,

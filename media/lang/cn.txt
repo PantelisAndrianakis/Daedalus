@@ -741,3 +741,5 @@ redirected=已转向
 error: {0}=错误：{0}
 LoRA adapter (optional)=LoRA 适配器（可选）
 Presence penalty=存在惩罚
+Draft with the model's MTP layer (faster when VRAM is spare)=使用模型的 MTP 层起草（显存有余时更快）
+Only for models with an MTP layer. It needs extra VRAM: on a full card it is slower, so lower the context if speed drops. Used at the next Start.=仅适用于带 MTP 层的模型。它需要额外显存：显卡已满时反而更慢，速度下降时请减小上下文。下次启动时生效。

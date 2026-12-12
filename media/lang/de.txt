@@ -741,3 +741,5 @@ redirected=umgeleitet
 error: {0}=Fehler: {0}
 LoRA adapter (optional)=LoRA-Adapter (optional)
 Presence penalty=Presence Penalty
+Draft with the model's MTP layer (faster when VRAM is spare)=Mit der MTP-Schicht des Modells entwerfen (schneller bei freiem VRAM)
+Only for models with an MTP layer. It needs extra VRAM: on a full card it is slower, so lower the context if speed drops. Used at the next Start.=Nur für Modelle mit MTP-Schicht. Braucht zusätzlichen VRAM: Bei voller Karte ist es langsamer, senken Sie dann den Kontext. Gilt ab dem nächsten Start.

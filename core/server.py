@@ -14,9 +14,9 @@ import zipfile
 
 from tools import _logs
 
-from core.config import AUTO_PRESET, COMMON_ARGS, EventQueue, IS_WINDOWS, LLAMA_DIR, NO_WINDOW, PRESETS, SERVER_NAME, saveSettings
+from core.config import AUTO_PRESET, COMMON_ARGS, EventQueue, IS_WINDOWS, LLAMA_DIR, MTP_ARGS, NO_WINDOW, PRESETS, SERVER_NAME, saveSettings
 from core.downloads import download
-from core.models import ensureModel, ggufContextLength, repoDir
+from core.models import ensureModel, ggufContextLength, ggufNumber, repoDir
 from core.system import SYSTEM
 from ui import lang
 
@@ -107,13 +107,17 @@ def serverArgs(settings: dict) -> list[str]:
 	if settings["lora_file"] and os.path.isfile(lora):
 		args += ["--lora", lora]
 	presetArgs: list[str] = shlex.split(settings["preset_args"], posix=False)
+	extraArgs: list[str] = shlex.split(settings["extra_args"], posix=False)
+	# The MTP switch only acts on a model that has the layer, and never beside a --spec-type the preset or the extra arguments already give.
+	if settings["mtp"] and "--spec-type" not in presetArgs + extraArgs and ggufNumber(args[2], "nextn_predict_layers") > 0:
+		presetArgs += MTP_ARGS
 	if settings["threads"] > 0:
 		args += ["-t", str(settings["threads"])]
 	elif "--cpu-moe" in presetArgs:
 		args += ["-t", str(SYSTEM.get("cores", 8))]  # Experts run on the CPU: one thread per physical core
 	sampling: list[str] = ["--temp", str(settings["temperature"]), "--top-p", str(settings["top_p"]), "--top-k", str(settings["top_k"]), "--min-p", str(settings["min_p"]), "--presence-penalty", str(settings["presence_penalty"])]
 	server: list[str] = ["-ctk", settings["kv_cache"], "-ctv", settings["kv_cache"], "--port", str(settings["port"])]
-	return args + presetArgs + COMMON_ARGS + server + sampling + shlex.split(settings["extra_args"], posix=False)
+	return args + presetArgs + COMMON_ARGS + server + sampling + extraArgs
 
 def postJson(path: str, body: dict, timeout: float) -> dict:
 	with urllib.request.urlopen(urllib.request.Request(BASE_URL + path, data=json.dumps(body).encode("utf-8"), headers={"Content-Type": "application/json"}), timeout=timeout) as response:
