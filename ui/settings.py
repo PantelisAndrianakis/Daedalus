@@ -21,7 +21,7 @@ from core import mediagen, voice
 from core import server as localServer
 
 from chat import recall, schedules
-from chat.providers import cliModels
+from chat.providers import apiModels, cliModels
 from core.config import CLI_INSTALL, CLI_LOGIN, CLI_SHAPES, DEFAULTS, HERE, IS_WINDOWS, KV_TYPES, LOCAL_MODEL, LOCAL_PROVIDER, MEDIA_MODELS, mediaModels, sizeLabel, MODEL_REPOS, NO_MMPROJ, PRESETS, UI_FONT, saveSettings, writeJson
 from core.models import ensureModel, isMmproj, lookupModel, missingModel, modelChoices, parseRepo, repoDir, repoFiles, safeFiles, splitParts
 from core.embedder import EMBED_MODELS
@@ -448,7 +448,7 @@ class SettingsPanel:
 
 		self.chatModel.trace_add("write", syncProvider)
 		syncProvider()
-		self.chatModelBox: ttk.Combobox = field(cloud, 1, "Chat with", provider, [LOCAL_PROVIDER] + cliModels(self.settings["cli_models"]), True)
+		self.chatModelBox: ttk.Combobox = field(cloud, 1, "Chat with", provider, [LOCAL_PROVIDER] + cliModels(self.settings["cli_models"]) + apiModels(self.settings), True)
 		self.chatModelBox.bind("<<ComboboxSelected>>", selectProvider)
 		self.cliStatus: dict[str, ttk.Label] = {}
 		self.cliModelVars: dict[str, tk.StringVar] = {}
@@ -464,6 +464,23 @@ class SettingsPanel:
 			ttk.Button(actions, text="Test", style="Action.TButton", command=lambda t=tool: self.cliTest(t)).pack(side="right")
 			ttk.Button(actions, text="Sign in", style="Action.TButton", command=lambda t=tool: self.cliAction([t] + CLI_LOGIN[t])).pack(side="right", padx=6)
 			ttk.Button(actions, text="Install", style="Action.TButton", command=lambda t=tool: self.cliAction(CLI_INSTALL[t])).pack(side="right")
+
+		apiRow: int = 3 + len(CLI_SHAPES) * 3
+		section(cloud, apiRow, "API service")
+		self.apiUrl: tk.StringVar = tk.StringVar(value=self.settings["api_url"])
+		self.apiKey: tk.StringVar = tk.StringVar(value=self.settings["api_key"])
+		self.apiModelList: tk.StringVar = tk.StringVar(value=self.settings["api_models"])
+		self.apiExtra: tk.StringVar = tk.StringVar(value=self.settings["api_extra"])
+		field(cloud, apiRow + 1, "Address", self.apiUrl)
+		field(cloud, apiRow + 2, "Key", self.apiKey).configure(show="\u2022")
+		field(cloud, apiRow + 3, "Models", self.apiModelList)
+		field(cloud, apiRow + 4, "Extra request fields (JSON, optional)", self.apiExtra)
+		apiActions: tk.Frame = tk.Frame(cloud, bg=WORKSPACE)
+		apiActions.grid(row=apiRow + 5, column=0, columnspan=3, sticky="ew", pady=4)
+		self.cliStatus["api"] = ttk.Label(apiActions, text="", background=WORKSPACE, foreground=MUTED, wraplength=220)
+		self.cliStatus["api"].pack(side="left")
+		ttk.Button(apiActions, text="Test", style="Action.TButton", command=self.apiTest).pack(side="right")
+		tk.Label(cloud, text="For DeepSeek and other services with an OpenAI-style API. Test lists the models your key may use. The key is kept in settings.json on this computer. Your messages, and the files and command output the tools read, are sent to the service.", bg=WORKSPACE, fg=MUTED, font=(UI_FONT, 9), wraplength=410, justify="left").grid(row=apiRow + 6, column=0, columnspan=3, sticky="w")
 
 		mcp: tk.Frame = pages["MCP"]
 		section(mcp, 0, "Servers")
@@ -1363,6 +1380,10 @@ class SettingsPanel:
 			"show_thinking": self.showThinking.get(),
 			"chat_model": self.chatModel.get(),
 			"cli_models": {tool: variable.get().strip() for tool, variable in self.cliModelVars.items()},
+			"api_url": self.apiUrl.get().strip(),
+			"api_key": self.apiKey.get().strip(),
+			"api_models": self.apiModelList.get().strip(),
+			"api_extra": self.apiExtra.get().strip(),
 			"load_vision": self.loadVision.get(),
 			"mtp": self.mtp.get(),
 			"local_roles": self.localRoles.get(),
@@ -1387,7 +1408,7 @@ class SettingsPanel:
 		elif memoryWas and not self.settings["memory"]:
 			self.embedder.stop()
 		setPort(self.settings["port"])
-		self.chatModelBox["values"] = [LOCAL_PROVIDER] + cliModels(self.settings["cli_models"])
+		self.chatModelBox["values"] = [LOCAL_PROVIDER] + cliModels(self.settings["cli_models"]) + apiModels(self.settings)
 
 	def applyPreset(self, name: str) -> None:
 		"""Fill the preset, its context and its llama-server args; the args stay editable."""

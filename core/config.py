@@ -95,6 +95,14 @@ DEFAULTS: dict = {
 	"chat_model": LOCAL_MODEL,
 	# Models offered in the chat per tool, comma separated; "default" is the tool's own default model.
 	"cli_models": {"claude": "default, opus, sonnet, haiku", "codex": "default, gpt-5.6-terra, gpt-5.6-sol", "gemini": "default, gemini-3-pro, gemini-3-flash"},
+	# One OpenAI-style service (DeepSeek by default) reached with a key instead of a command-line tool. The key stays in settings.json on this computer.
+	"api_url": "https://api.deepseek.com",
+	"api_key": "",
+	"api_models": "",
+	# Extra fields for every request as a JSON object, such as {"thinking": {"type": "disabled"}}.
+	"api_extra": "",
+	# Tokens the service's models hold; it only sizes how much tool output is kept in a request.
+	"api_context": 131072,
 	"load_vision": True,
 	"local_roles": True,
 	"repo": "MobiusDevelopment/Qwen4-35B-A3B-Uncensored-A8E4-128K",

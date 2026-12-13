@@ -15,7 +15,7 @@ At launch Daedalus checks GitHub for a newer version and asks before it installs
 ## Choose a model
 
 - **Local** - Enter a Hugging Face repository, choose **List files**, pick a GGUF model and an optional vision projector, then **Download**. Change it later under **Settings > Local model**, where **Add model** also accepts a direct GGUF link. A **LoRA adapter** in GGUF form can be set there too; it is applied on top of the model at the next Start. For a model with an MTP layer, **Draft with the model's MTP layer** under Performance is faster when VRAM is spare and slower on a full card, so it is off by default. Sampling, including a presence penalty, is under **Settings > Generation**.
-- **Cloud** - Cancel the local download and open **Settings > Providers** to install, sign in and test a provider. Pick its model in the chat composer.
+- **Cloud** - Cancel the local download and open **Settings > Providers** to install, sign in and test a provider. Pick its model in the chat composer. **API service** on the same page takes an address and a key for DeepSeek or another service with an OpenAI-style API; **Test** lists the models the key may use.
 
 With **Settings > Local model > Agent turns** on (the default), the local model plans, works and reviews each reply in turn. Turn it off for direct streaming.
 

@@ -23,7 +23,7 @@ from chat import recall
 from chat.attachments import attachmentPreview
 from chat.conversations import chatTitle
 from chat.memory import apiMessages, chatTokens
-from chat.providers import cliModels
+from chat.providers import apiModels, cliModels
 from core.embedder import EMBED_MODELS
 from core.config import IS_WINDOWS, LOCAL_MODEL, SETTINGS_PATH, UI_FONT, loadSettings, writeJson
 from core import mediagen, voice
@@ -702,7 +702,7 @@ class Composer:
 			self.showChatStatus("File drops unavailable. Install the dependencies from tools/requirements.txt.")
 
 	def pickModel(self) -> None:
-		models: list[str] = [LOCAL_MODEL] + cliModels(self.settings["cli_models"])
+		models: list[str] = [LOCAL_MODEL] + cliModels(self.settings["cli_models"]) + apiModels(self.settings)
 		current: str = self.chatModel.get()
 		index: int | None = self.popup(self.modelPicker.winfo_rootx(), self.modelPicker.winfo_rooty(), [self.modelLabel(model) for model in models], models.index(current) if current in models else 0)
 		if index is not None:

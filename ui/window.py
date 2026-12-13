@@ -421,6 +421,11 @@ class Launcher(Theme, Dialogs, Sidebar, Composer, SettingsPanel, ConversationSto
 				self.refreshMcp()
 			elif kind == "cli_status":
 				self.cliStatus[value[0]].config(text=value[1])
+			elif kind == "api_models":
+				# Only an empty field is filled, so a list the user trimmed stays as it is.
+				if not self.apiModelList.get().strip():
+					self.apiModelList.set(value)
+					self.saveFromUi()
 			elif kind == "optimized":
 				self.applyPreset(AUTO_PRESET)
 				self.ctx.set(int(value))

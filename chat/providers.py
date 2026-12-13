@@ -6,6 +6,8 @@ import subprocess
 import tempfile
 import threading
 import time
+import urllib.error
+import urllib.request
 from pathlib import Path
 
 from tools import _desktop, _logs, coding_tools
@@ -23,6 +25,52 @@ def cliModels(config: dict[str, str]) -> list[str]:
 				if model:
 					names.append(tool if model == "default" else f"{tool}:{model}")
 	return names
+
+API_PREFIX: str = "api:"
+
+def apiModels(settings: dict) -> list[str]:
+	"""Chat model names (api:model) from the API settings; none until an address and a key are filled in."""
+	if not settings["api_url"].strip() or not settings["api_key"].strip():
+		return []
+	return [API_PREFIX + entry.strip() for entry in settings["api_models"].split(",") if entry.strip()]
+
+def apiTarget(settings: dict, name: str = "") -> dict:
+	"""Where and how to reach the API service for one chat model: the address, the headers with the key, and the fields every request carries."""
+	base: str = settings["api_url"].strip().rstrip("/")
+	# The key travels in a header, so only an encrypted address or a server on this computer gets it.
+	if not base.startswith("https://") and not re.match(r"http://(localhost|127\.0\.0\.1|\[::1\])(:\d+)?(/|$)", base):
+		raise ValueError("The API address must start with https:// (http:// only for a server on this computer).")
+	if not settings["api_key"].strip():
+		raise ValueError("Fill in the API key under Settings, Providers.")
+	extra: object = json.loads(settings["api_extra"]) if settings["api_extra"].strip() else {}
+	if not isinstance(extra, dict):
+		raise ValueError("Extra request fields must be a JSON object.")
+	return {"base": base, "headers": {"Content-Type": "application/json", "Authorization": "Bearer " + settings["api_key"].strip()}, "fields": extra | ({"model": name[len(API_PREFIX):]} if name else {})}
+
+def apiError(error: urllib.error.HTTPError) -> str:
+	"""The service's own words for a refused request, which say more than the status line."""
+	text: str = error.read(4000).decode("utf-8", "replace")
+	try:
+		text = json.loads(text)["error"]["message"]
+	except (json.JSONDecodeError, KeyError, TypeError):
+		pass
+	return f"{error.code} {error.reason}: {text.strip()[:400]}"
+
+def apiPost(api: dict, body: dict, timeout: float) -> dict:
+	"""One request without streaming, for the short side questions a reply needs."""
+	try:
+		with urllib.request.urlopen(urllib.request.Request(api["base"] + "/chat/completions", data=json.dumps(body | api["fields"]).encode("utf-8"), headers=api["headers"]), timeout=timeout) as response:
+			return json.load(response)
+	except urllib.error.HTTPError as error:
+		raise ValueError(apiError(error)) from error
+
+def apiList(api: dict) -> list[str]:
+	"""Model ids the service offers for this key."""
+	try:
+		with urllib.request.urlopen(urllib.request.Request(api["base"] + "/models", headers=api["headers"]), timeout=30) as response:
+			return [item["id"] for item in json.load(response)["data"] if isinstance(item.get("id"), str)]
+	except urllib.error.HTTPError as error:
+		raise ValueError(apiError(error)) from error
 
 def openConsole(command: list[str]) -> None:
 	"""Run an interactive command (install, sign in) in a terminal window the user can type into."""
@@ -176,5 +224,24 @@ class ProviderControls:
 				text = f"{names[0]}: {e}"
 			self.events.put(("cli_status", (tool, lang.tr("Not signed in: press Sign in") if "auth" in text.lower() else text[:200])))
 			self.events.put(("log", f"Test {tool}: {text}"))
+
+		threading.Thread(target=worker, daemon=True).start()
+
+	def apiTest(self) -> None:
+		"""Ask the service which models the key may use; an empty Models field is filled with them."""
+		self.saveFromUi()
+		self.cliStatus["api"].config(text=lang.tr("testing..."))
+		settings: dict = dict(self.settings)
+
+		def worker() -> None:
+			try:
+				found: list[str] = apiList(apiTarget(settings))
+				text: str = lang.tr("Works: {0} models").format(len(found))
+				self.events.put(("api_models", ", ".join(found)))
+			except (OSError, ValueError, KeyError, TypeError) as e:
+				# Some services repeat the key in their error; it must not reach the screen or the log.
+				text = str(e).replace(settings["api_key"].strip() or "\0", "***")[:200]
+			self.events.put(("cli_status", ("api", text)))
+			self.events.put(("log", f"Test API: {text}"))
 
 		threading.Thread(target=worker, daemon=True).start()
