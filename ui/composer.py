@@ -56,12 +56,14 @@ Ctrl+F or the magnifier finds text in the open chat
 Ctrl+Alt+F12 revokes Desktop Control
 
 With one window approved, type or say scroll up, scroll down, screenshot, show controls or point to Save. Replace Save with a visible control name.
-Turn on the speaker and say "click Save" or "type Hello there" to enter text in a focused field. Dictation preserves punctuation and does not press Enter.
+Turn on the speaker and say "click Save" or "press the Save button". Say "type Hello there" to enter text in a focused field. Dictation preserves punctuation and does not press Enter.
 With Full control, say "open Notepad" or "switch to Calculator". Other voice shortcuts target the window active when speech starts.
 Chain commands with "and" or "then", for example "open Notepad and type Hello World". After dictation, use "then" before the next command. An app must open a new window for the next action to use it.
 Say "press Enter", "select all", "copy", "paste", "undo" or "save". Try "select all, copy, then paste" or "type Hello then press Enter".
 In Chrome, Edge or Brave, say "new tab", "close tab", "go back", "go forward", "refresh" or "search for jazz". Try "open Chrome and search for jazz". Searches use the browser's default search engine. The last tab stays open.
 Say "open YouTube", "go to google dot com" or "new tab then search YouTube for music". With Full control, a website command opens Chrome if no supported browser is active.
+Try "search YouTube for jazz and play the first result then mute". On a YouTube video, say "pause", "resume", "next video", "mute" or "unmute". These commands affect only the player.
+Say "volume up", "volume down", "skip ten seconds", "rewind ten seconds", "full screen" or "exit full screen". Try "skip 10 seconds then volume up and full screen".
 
 While a reply runs
 A message you send waits above the box. Send now stops the reply and sends it, Edit moves it back into the box, ✕ drops it.

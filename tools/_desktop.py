@@ -49,6 +49,25 @@ BROWSER_COMMANDS: dict[str, str] = {
 	"go forward": "forward",
 	"refresh": "refresh",
 	"reload": "refresh",
+	"play the first result": "first_result",
+	"play first result": "first_result",
+	"pause": "pause",
+	"pause video": "pause",
+	"resume": "resume",
+	"resume video": "resume",
+	"next video": "next_video",
+	"mute": "mute",
+	"unmute": "unmute",
+	"volume up": "volume_up",
+	"volume down": "volume_down",
+	"skip 10 seconds": "skip_10",
+	"skip ten seconds": "skip_10",
+	"rewind 10 seconds": "rewind_10",
+	"rewind ten seconds": "rewind_10",
+	"full screen": "full_screen",
+	"fullscreen": "full_screen",
+	"exit full screen": "exit_full_screen",
+	"exit fullscreen": "exit_full_screen",
 }
 WEBSITES: dict[str, str] = {
 	"youtube": "www.youtube.com",
@@ -58,7 +77,7 @@ WEBSITES: dict[str, str] = {
 	"github": "github.com",
 	"reddit": "www.reddit.com",
 }
-COMMAND_SEPARATOR: re.Pattern = re.compile(r'"[^"]*"|“[^”]*”|((?:,?\s+(?:and then|then|and)|,)\s+)(?=(?:open|launch|switch to|click|type|point to|label|scroll up|scroll down|show controls|take a screenshot|screenshot|go to|search (?:you ?tube )?for|' + "|".join(VOICE_KEYS) + "|" + "|".join(BROWSER_COMMANDS) + r')\b)', re.IGNORECASE)
+COMMAND_SEPARATOR: re.Pattern = re.compile(r'"[^"]*"|“[^”]*”|((?:,?\s+(?:and then|then|and)|,)\s+)(?=(?:open|launch|switch to|click|press [^,\r\n]{1,80}? button|type|point to|label|scroll up|scroll down|show controls|take a screenshot|screenshot|go to|search (?:you ?tube )?for|' + "|".join(VOICE_KEYS) + "|" + "|".join(BROWSER_COMMANDS) + r')\b)', re.IGNORECASE)
 
 def websiteHost(text: str) -> str:
 	if not text.isascii() or not text.isprintable():
@@ -110,6 +129,17 @@ def localCommands(text: str, window: str | None, allowLaunch: bool = False) -> l
 	elif calls:
 		raise ValueError("Incomplete final command. No commands ran.")
 
+	# YouTube can still show the previous search while the next page loads.
+	for index in range(1, len(calls)):
+		if calls[index]["name"] != "browser_action" or calls[index - 1]["name"] != "browser_action":
+			continue
+		current: dict = json.loads(calls[index]["arguments"])
+		if current["action"] == "first_result":
+			previous: dict = json.loads(calls[index - 1]["arguments"])
+			if previous["action"] == "youtube":
+				current["query"] = previous["query"]
+				calls[index]["arguments"] = json.dumps(current, ensure_ascii=False)
+
 	if allowLaunch and calls and calls[0]["name"] == "browser_action":
 		args: dict = json.loads(calls[0]["arguments"])
 		if args["action"] in ("navigate", "youtube"):
@@ -133,6 +163,9 @@ def localCommand(text: str, window: str | None = None) -> dict | None:
 	if window is not None and key in VOICE_KEYS:
 		name: str = "press_key"
 		args["key"] = VOICE_KEYS[key]
+	elif window is not None and key.startswith("press ") and key.endswith(" button"):
+		name = "click"
+		args["button"] = command[6:].strip()
 	elif window is not None and key in BROWSER_COMMANDS:
 		name = "browser_action"
 		args["action"] = BROWSER_COMMANDS[key]
