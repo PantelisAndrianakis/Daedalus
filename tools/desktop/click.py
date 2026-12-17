@@ -10,6 +10,7 @@ PARAMETERS: dict = {
 	"name": ("string?", "Exact accessible name"),
 	"id": ("string?", "Automation ID"),
 	"double": ("boolean?", "Double click"),
+	"expect": ("string?", "Check for this exact accessible name in the same window after clicking"),
 }
 
 def run(path: Path, args: dict, stop: threading.Event, snapshots: dict[Path, bytes]) -> str:
@@ -39,6 +40,23 @@ def run(path: Path, args: dict, stop: threading.Event, snapshots: dict[Path, byt
 		win32api.mouse_event(2, 0, 0)
 		win32api.mouse_event(4, 0, 0)
 
+	evidence: str = ""
+	if args.get("expect"):
+		expected: dict = {"window": args.get("window", grant.target), "name": args["expect"]}
+		try:
+			with auto.UIAutomationInitializerInThread():
+				for _ in range(10):
+					stop.wait(0.15)
+					grant.check(stop)
+					if grant.match(expected, stop):
+						evidence = " Expected control is visible."
+						break
+				else:
+					evidence = " Expected control not found. Inspect before taking another action."
+		except Exception as error:
+			grant.check(stop)
+			return f"Click sent. Verification unavailable: {error}"
+
 	if win32gui.GetWindowText(hwnd) == "Calculator":
 		if stop.wait(0.15):
 			grant.check(stop)
@@ -55,5 +73,5 @@ def run(path: Path, args: dict, stop: threading.Event, snapshots: dict[Path, byt
 			grant.check(stop)
 		expression: str = display.get("CalculatorExpression") or "unavailable"
 		result: str = display.get("CalculatorResults") or "unavailable"
-		return f"Click sent. Expression: {expression}\nDisplay: {result}\nCheck against the requested calculation. If incorrect, clear and re-enter. Do not repeat equals."
-	return "Click sent. Verify the result."
+		return f"Click sent.{evidence} Expression: {expression}\nDisplay: {result}\nCheck against the requested calculation. If incorrect, clear and re-enter. Do not repeat equals."
+	return "Click sent." + (evidence or " Verify the result.")

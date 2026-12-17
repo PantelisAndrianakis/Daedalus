@@ -495,7 +495,7 @@ def streamChat(messages: list[dict], stopEvent: threading.Event, onDelta: Callab
 				onDelta("activity", lang.tr("Compacted earlier goal steps"))
 
 class ChatGeneration:
-	def generate(self, saved: dict | None = None) -> None:
+	def generate(self, saved: dict | None = None, desktopCall: dict | None = None) -> None:
 		"""Stream a reply to the current conversation in a worker thread."""
 		_logs.record("daedalus", "Chat generation started")
 		voice.hush()
@@ -686,7 +686,7 @@ class ChatGeneration:
 				def emit(kind: str, text: str) -> None:
 					self.events.put(("chat_delta", (session, kind, text)))
 
-				api: dict | None = apiTarget(self.settings, model) if model.startswith(API_PREFIX) else None
+				api: dict | None = apiTarget(self.settings, model) if desktopCall is None and model.startswith(API_PREFIX) else None
 				if api:
 					runtime["api"] = api
 					# The capabilities were read from the local server; the service gets plain single tool calls.
@@ -694,6 +694,17 @@ class ChatGeneration:
 				plugins = _plugin_turn.Turn(self.plugins, session, self.stopEvent, approve, chatServices(model, self.stopEvent, approve, usage, api)["subagent"], lambda text: emit("activity", text))
 				runtime["plugins"] = plugins
 				runtime["capture"] = lambda data: emit("capture", "data:image/png;base64," + base64.b64encode(data).decode("ascii"))
+				if desktopCall:
+					if not desktop or not desktop.target:
+						raise ValueError("Choose one window for this command.")
+					runtime["desktop"] = desktop
+					output: str = coding_tools.execute(desktopCall, approve, self.stopEvent, {}, session, runtime)
+					if desktopCall["name"] == "screenshot":
+						output = re.sub(r"(?m)^Captured window .*?$", "", output).strip()
+					emit("content", output)
+					self.events.put(("chat_done", (session, {}, time.monotonic() - started, "", usage.totals())))
+					return
+
 				plan: dict = {"steps": [], "current": 1}
 
 				def updatePlan(steps: list[str] | None, current: int) -> dict:

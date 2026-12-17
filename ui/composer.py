@@ -55,6 +55,8 @@ Up and Down recall your earlier messages
 Ctrl+F or the magnifier finds text in the open chat
 Ctrl+Alt+F12 revokes Desktop Control
 
+With one window approved, type or say scroll up, scroll down, screenshot, show controls or point to Save. Replace Save with a visible control name.
+
 While a reply runs
 A message you send waits above the box. Send now stops the reply and sends it, Edit moves it back into the box, ✕ drops it.
 
@@ -1619,7 +1621,7 @@ class Composer:
 	def sendDraft(self) -> tuple:
 		return (self.current["id"], self.input.get("1.0", "end-1c"), tuple(self.pendingImages), tuple(self.pendingDocuments), self.chatModel.get(), self.modelFile.get(), self.goalArmed, self.autonomous, self.desktop)
 
-	def send(self) -> None:
+	def send(self, local: bool = True) -> None:
 		text: str = self.input.get("1.0", "end").strip()
 		if text.lower() == "/help":
 			self.input.delete("1.0", "end")
@@ -1639,6 +1641,12 @@ class Composer:
 			return
 		if self.chatBusy or self.pendingSend or self.readingDrop or (not text and not self.pendingImages and not self.pendingDocuments):
 			return
+		if local and self.desktop and self.desktop.target and not self.planning and not self.goalArmed and not self.pendingImages and not self.pendingDocuments:
+			desktopCall: dict | None = _desktop.localCommand(text)
+			if desktopCall:
+				self.submitDraft(text, desktopCall)
+				return
+
 		if not _plugin_turn.direct(text) and self.chatModel.get() == LOCAL_MODEL:
 			if not serverReady():
 				draft: tuple = self.sendDraft()
@@ -1725,9 +1733,9 @@ class Composer:
 		draft: str = self.input.get("1.0", "end-1c")
 		self.input.replace("1.0", "end-1c", text + ("\n\n" + draft if draft.strip() else ""))
 		if not draft.strip() and not self.pendingImages and not self.pendingDocuments:
-			self.send()
+			self.send(local=False)
 
-	def submitDraft(self, text: str) -> None:
+	def submitDraft(self, text: str, desktopCall: dict | None = None) -> None:
 		if self.goalArmed:
 			if not text:
 				self.showChatStatus("Describe the goal before sending.")
@@ -1758,7 +1766,7 @@ class Composer:
 		self.historyIndex = None
 		self.historyDraft = ""
 		self.input.delete("1.0", "end")
-		self.generate()
+		self.generate(desktopCall=desktopCall)
 
 	def regenerate(self) -> None:
 		messages: list[dict] = self.current["messages"]

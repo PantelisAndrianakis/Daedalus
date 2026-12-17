@@ -7,6 +7,7 @@ DESCRIPTION: str = "Inspect visible accessible controls and client-area centers.
 PARAMETERS: dict = {
 	"window": ("string?", "ID from list_windows, required in Full control"),
 	"offset": ("integer?", "Controls to skip"),
+	"names_only": ("boolean?", "List visible names without field values or coordinates"),
 }
 
 def run(path: Path, args: dict, stop: threading.Event, snapshots: dict[Path, bytes]) -> str:
@@ -16,11 +17,24 @@ def run(path: Path, args: dict, stop: threading.Event, snapshots: dict[Path, byt
 	if offset < 0:
 		raise ValueError("Offset must be nonnegative.")
 	lines: list[str] = []
+	namesOnly: bool = args.get("names_only", False)
 	with auto.UIAutomationInitializerInThread():
 		for index, (control, item) in enumerate(args["_desktop"].controls(args, stop)):
-			if index >= offset:
+			if index < offset:
+				continue
+			if namesOnly:
+				name: str = " ".join(item["name"].split()).replace("`", "'")
+				if not name or item["x"] < 0 or item["y"] < 0:
+					continue
+				lines.append(f"- `{name[:100]}`")
+			else:
 				lines.append(json.dumps(item, ensure_ascii=False))
 			if len(lines) == 15:
-				lines.append(f"Continue at offset {index + 1}.")
+				if not namesOnly:
+					lines.append(f"Continue at offset {index + 1}.")
 				break
+	if namesOnly:
+		if not lines:
+			return "No named controls found."
+		return "Window controls (up to 15)\n" + "\n".join(lines)
 	return "\n".join(lines) or "No visible controls on this page."

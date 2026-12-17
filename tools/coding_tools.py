@@ -124,7 +124,7 @@ def register(file: Path, source: bytes, replace: bool = False) -> str:
 
 _discover()
 
-DESKTOP: set[str] = {"list_windows", "inspect_window", "close_window", "screenshot", "click", "type_text", "press_key", "scroll", "wait_for", "verify_ui", "hold_key", "input_sequence", "gamepad_input", "capture_frames", "detect_stuck", "record_gameplay", "game_playtest"}
+DESKTOP: set[str] = {"list_windows", "inspect_window", "point_to", "close_window", "screenshot", "click", "type_text", "press_key", "scroll", "wait_for", "verify_ui", "hold_key", "input_sequence", "gamepad_input", "capture_frames", "detect_stuck", "record_gameplay", "game_playtest"}
 GOALS: set[str] = {"set_goal", "check_goal", "checkpoint", "wait", "retry", "finish_goal"}
 # Tools that run a shell command line.
 SHELLS: set[str] = {"run_command", "run_background", "run_sandboxed"}
