@@ -124,7 +124,8 @@ def register(file: Path, source: bytes, replace: bool = False) -> str:
 
 _discover()
 
-DESKTOP: set[str] = {"list_windows", "open_application", "switch_window", "inspect_window", "point_to", "close_window", "screenshot", "click", "type_text", "press_key", "browser_action", "scroll", "wait_for", "verify_ui", "hold_key", "input_sequence", "gamepad_input", "capture_frames", "detect_stuck", "record_gameplay", "game_playtest"}
+WINDOW_TOOLS: set[str] = {"list_windows", "open_application", "switch_window", "inspect_window", "point_to", "close_window", "screenshot", "click", "type_text", "press_key", "browser_action", "scroll", "wait_for", "verify_ui"}
+DESKTOP: set[str] = WINDOW_TOOLS | {"hold_key", "input_sequence", "gamepad_input", "capture_frames", "detect_stuck", "record_gameplay", "game_playtest"}
 GOALS: set[str] = {"set_goal", "check_goal", "checkpoint", "wait", "retry", "finish_goal"}
 # Tools that run a shell command line.
 SHELLS: set[str] = {"run_command", "run_background", "run_sandboxed"}
@@ -220,6 +221,8 @@ def mcpTools(approve: Callable[[str, str], bool], stop: threading.Event) -> set[
 
 def offered(active: set[str], grant: object) -> set[str]:
 	if desktopOn(grant):
+		if not WINDOWS:
+			return active - (DESKTOP - WINDOW_TOOLS)
 		return active
 	return active - DESKTOP
 
@@ -330,6 +333,8 @@ def _execute(call: dict, approve: Callable[[str, str], bool], stop: threading.Ev
 		raise ValueError("Unknown tool.")
 
 	if name in DESKTOP:
+		if not WINDOWS and name not in WINDOW_TOOLS:
+			raise ValueError("Game playtest tools require native Windows.")
 		grant = services.get("desktop") if services else None
 		if not grant or not session or grant.session != session:
 			raise ValueError("Desktop Control is off. Only the user can enable it in this chat. Do not retry desktop tools; ask the user to enable Desktop Control.")
@@ -629,6 +634,10 @@ def _execute(call: dict, approve: Callable[[str, str], bool], stop: threading.Ev
 					if changed:
 						services["changes"](changed)
 			result += f"\nSnapshot {snapshotId}" + checkpointInfo
+		elif not WINDOWS and name in WINDOW_TOOLS:
+			if grant.session != session:
+				raise Cancelled("Desktop session changed.")
+			result = grant.execute(name, args, stop)
 		else:
 			result = namespace["run"](path, args, stop, snapshots)
 		if args.get("_unchanged"):

@@ -9,6 +9,7 @@ import tempfile
 import threading
 import wave
 from collections.abc import Callable
+from contextlib import ExitStack
 from pathlib import Path
 
 from core.config import HERE, IS_WINDOWS, NO_WINDOW, mediaModels, sizeLabel
@@ -33,6 +34,8 @@ _loaded: str = ""
 
 def linuxRecorder() -> list[str] | None:
 	"""A 16 kHz mono WAV recorder command, from ALSA, PipeWire or PulseAudio, or None."""
+	if os.environ.get("PULSE_SERVER") and shutil.which("parecord"):
+		return ["parecord", "--rate=16000", "--channels=1", "--format=s16le", "--file-format=wav"]
 	for name, arguments in (("arecord", ["-q", "-f", "S16_LE", "-r", "16000", "-c", "1"]), ("pw-record", ["--rate", "16000", "--channels", "1", "--format", "s16"]), ("parecord", ["--rate=16000", "--channels=1", "--format=s16le", "--file-format=wav"])):
 		path: str | None = shutil.which(name)
 		if path:
@@ -134,7 +137,6 @@ class VoiceTurn:
 	def listen(self, activeWindow: Callable[[], str] | None = None) -> None:
 		try:
 			import numpy as np
-			import sounddevice as audio
 
 			# Each block lasts 50 ms. Keep the previous quarter second to preserve soft initial consonants.
 			rate: int = 16000
@@ -143,12 +145,33 @@ class VoiceTurn:
 			voiced: int = 0
 			quiet: int = 0
 			noise: float = 0.002
-			with audio.InputStream(samplerate=rate, channels=1, dtype="int16", blocksize=blockSize) as stream:
+			with ExitStack() as resources:
+				pulse: bool = bool(not IS_WINDOWS and os.environ.get("PULSE_SERVER") and shutil.which("parec"))
+				if pulse:
+					import select
+					recorder = resources.enter_context(subprocess.Popen(["parec", "--raw", "--rate=16000", "--channels=1", "--format=s16le"], stdout=subprocess.PIPE))
+					resources.callback(recorder.kill)
+					buffer: bytearray = bytearray()
+				else:
+					import sounddevice as audio
+					stream = resources.enter_context(audio.InputStream(samplerate=rate, channels=1, dtype="int16", blocksize=blockSize))
 				self.status = "Listening"
 				while not self.stop.is_set():
-					data, overflow = stream.read(blockSize)
-					if overflow:
-						raise OSError("Microphone audio dropped. Please restart voice chat.")
+					if pulse:
+						if not select.select([recorder.stdout], [], [], 0.05)[0]:
+							continue
+						chunk: bytes = os.read(recorder.stdout.fileno(), blockSize * 2 - len(buffer))
+						if not chunk:
+							raise OSError("PulseAudio microphone stopped. Check the default input.")
+						buffer.extend(chunk)
+						if len(buffer) < blockSize * 2:
+							continue
+						data = np.frombuffer(bytes(buffer), dtype="<i2")
+						buffer.clear()
+					else:
+						data, overflow = stream.read(blockSize)
+						if overflow:
+							raise OSError("Microphone audio dropped. Please restart voice chat.")
 					level: float = float(np.linalg.norm(data.astype(np.float32))) / (32768 * blockSize ** 0.5)
 					blocks.append(data.tobytes())
 					if level > max(0.006, noise * 3):

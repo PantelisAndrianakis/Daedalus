@@ -3,6 +3,7 @@ import base64
 import ctypes
 import http.client
 import math
+import os
 import random
 import re
 import sqlite3
@@ -53,7 +54,7 @@ Enter sends, Shift+Enter starts a new line
 Click the speaker to listen and send after a pause. Click again or press Escape to stop voice chat.
 Up and Down recall your earlier messages
 Ctrl+F or the magnifier finds text in the open chat
-Ctrl+Alt+F12 revokes Desktop Control
+Ctrl+Alt+F12 revokes Windows control. In the Linux app use Ctrl+Shift+F12 or the Desktop button.
 
 With one window approved, type or say scroll up, scroll down, screenshot, show controls or point to Save. Replace Save with a visible control name.
 Turn on the speaker and say "click Save" or "press the Save button". Say "type Hello there" to enter text in a focused field. Dictation preserves punctuation and does not press Enter.
@@ -162,6 +163,8 @@ class Composer:
 			turn = voice.VoiceTurn()
 			self.talkTurn = turn
 			activeWindow: Callable[[], str] | None = _desktop.activeWindow if _desktop.fullAccess(self.desktop, self.current["id"]) else None
+			if activeWindow and not IS_WINDOWS:
+				activeWindow = self.desktop.activeWindow
 			threading.Thread(target=turn.listen, args=(activeWindow,), daemon=True).start()
 		elif turn.done.is_set():
 			self.talkTurn = None
@@ -566,8 +569,9 @@ class Composer:
 		self.permissionButton: ttk.Button = ttk.Button(context, text="Ask first ▾", style="Tool.TButton", cursor="hand2", command=self.togglePermissions)
 		self.permissionButton.pack(side="right")
 		self.desktopButton: ttk.Button = ttk.Button(context, text="Desktop: Off", style="Tool.TButton", cursor="hand2", command=self.toggleDesktop)
-		if IS_WINDOWS:
-			self.desktopButton.pack(side="right", padx=5)
+		self.desktopButton.pack(side="right", padx=5)
+		if not IS_WINDOWS:
+			self.root.bind("<Control-Shift-F12>", lambda event: self.toggleDesktop() if self.desktop else None, add="+")
 		self.goalButton: ttk.Button = ttk.Button(context, text="Goal: Off", style="Tool.TButton", cursor="hand2", command=self.toggleGoal)
 		self.goalButton.pack(side="right", padx=3)
 		# How full the local model's context is for the open chat; a click spells out the numbers.
@@ -1652,7 +1656,7 @@ class Composer:
 			return
 		if local and self.desktop and (self.desktop.target or voiceWindow is not None) and not self.planning and not self.goalArmed and not self.pendingImages and not self.pendingDocuments:
 			try:
-				desktopCalls: list[dict] = _desktop.localCommands(text, voiceWindow, _desktop.fullAccess(self.desktop, self.current["id"]))
+				desktopCalls: list[dict] = _desktop.localCommands(text, voiceWindow, _desktop.fullAccess(self.desktop, self.current["id"]), None if IS_WINDOWS else self.desktop.browser)
 				for call in desktopCalls:
 					if self.desktop.target and call["name"] in _desktop.FULL_COMMANDS:
 						raise ValueError("Opening apps and switching windows require Desktop Full control.")
@@ -1828,7 +1832,7 @@ class Composer:
 				self.storeControl("desktop_full", False)
 				self.disableDesktop()
 				return
-			if self.desktop.target:
+			if self.desktop.target or (not IS_WINDOWS and self.desktop.session != self.current["id"]):
 				self.disableDesktop()
 			else:
 				self.desktop.session = self.current["id"]
@@ -1864,13 +1868,21 @@ class Composer:
 		if self.chatBusy or not self.current:
 			self.showChatStatus("Enable Desktop Control before sending your request.")
 			return
-		if not IS_WINDOWS or _desktop.win32gui is None:
+		if IS_WINDOWS and _desktop.win32gui is None:
 			self.prompt("Desktop Control", "Windows and the desktop packages in tools/requirements.txt are required.")
 			return
 
 		options: list[str] = ["One window", "Full control"]
 		x: int = self.desktopButton.winfo_rootx()
 		y: int = self.desktopButton.winfo_rooty()
+		host: bool = False
+		if not IS_WINDOWS:
+			from tools import _desktop_link
+			if os.environ.get("WSL_DISTRO_NAME"):
+				platform: int | None = self.popup(x, y, ["Linux apps", "Windows host apps"])
+				if platform is None:
+					return
+				host = platform == 1
 		scope: int | None = self.popup(x, y, options)
 		if scope is None:
 			return
@@ -1878,7 +1890,11 @@ class Composer:
 		target: str = ""
 		description: str = "Allow this chat to inspect and operate all external application windows, including windows opened later, without asking for each step? It can type, click, use shortcuts and change data."
 		if scope == 0:
-			windows: dict[str, str] = _desktop.windows()
+			try:
+				windows: dict[str, str] = _desktop.windows() if IS_WINDOWS else _desktop_link.windows(host)
+			except (OSError, ValueError, subprocess.SubprocessError) as error:
+				self.prompt("Desktop Control", str(error))
+				return
 			if not windows:
 				self.prompt("Desktop Control", "Open a separate application window first.")
 				return
@@ -1888,31 +1904,45 @@ class Composer:
 			target = list(windows)[index]
 			description = lang.tr("Allow this chat to inspect and operate {0} ({1})? Ask first and Autonomous still apply.").format(windows[target], target)
 
-		description += "\n\nWindow titles, accessible text and results go to the selected model. Desktop screenshots require confirmation unless both Full control and Autonomous are enabled. Press Ctrl+Alt+F12 or click the Desktop button to revoke access. "
+		description += "\n\nWindow titles, accessible text and results go to the selected model. Desktop screenshots require confirmation unless both Full control and Autonomous are enabled. "
+		if IS_WINDOWS or host:
+			description += "Press Ctrl+Alt+F12 or click the Desktop button to revoke access. "
+		else:
+			description += "Click Desktop or press Ctrl+Shift+F12 in Daedalus to revoke access. "
+		if not IS_WINDOWS:
+			description = ("Windows host apps\n\n" if host else "Linux apps\n\n") + description
 		if target:
 			description += "Switching chats or models revokes this window grant."
 		else:
-			description += "Full control persists across chats, providers and restarts. With Autonomous enabled, tools can delete files, install and run plugins, capture screenshots and share data without further confirmation."
+			if IS_WINDOWS:
+				description += "Full control persists across chats, providers and restarts. "
+			description += "With Autonomous enabled, tools can delete files, install and run plugins, capture screenshots and share data without further confirmation."
 		if not self.prompt("Desktop Control", description, "Enable"):
 			return
 
-		self.enableDesktop(target)
-		if self.desktop:
+		self.enableDesktop(target, host)
+		if self.desktop and IS_WINDOWS:
 			self.storeControl("desktop_full", not target)
 
-	def enableDesktop(self, target: str) -> None:
+	def enableDesktop(self, target: str, host: bool = False) -> None:
 		def emergency(grant: _desktop.Grant) -> None:
 			if self.desktop is grant:
 				self.stopEvent.set()
 				self.events.put(("desktop_stop", grant))
 
 		try:
-			self.desktop = _desktop.Grant(self.current["id"], target, emergency)
-		except ValueError as error:
+			if IS_WINDOWS:
+				self.desktop = _desktop.Grant(self.current["id"], target, emergency)
+			else:
+				from tools import _desktop_link
+				self.desktop = _desktop_link.LinkedGrant(self.current["id"], target, emergency, host)
+		except (ValueError, OSError, subprocess.SubprocessError) as error:
 			self.prompt("Desktop Control", str(error))
 			return
 		_logs.record("desktop", "One window enabled" if target else "Full control enabled")
 		self.desktopButton.configure(text="Desktop: One window" if target else "Desktop: Full control")
+		if not IS_WINDOWS:
+			self.desktopButton.configure(text=("Windows" if host else "Linux") + (" · One window" if target else " · Full control"))
 
 	def togglePermissions(self) -> None:
 		if self.chatBusy:
