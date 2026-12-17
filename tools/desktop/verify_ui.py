@@ -10,6 +10,7 @@ PARAMETERS: dict = {
 	"id": ("string?", "Automation ID"),
 	"type": ("string?", "Control type"),
 	"value": ("string?", "Exact field value"),
+	"required": ("boolean?", "Stop the chain if the control is absent"),
 	"enabled": ("boolean?", "Expected enabled state"),
 }
 
@@ -18,4 +19,6 @@ def run(path: Path, args: dict, stop: threading.Event, snapshots: dict[Path, byt
 
 	with auto.UIAutomationInitializerInThread():
 		item: dict | None = args["_desktop"].match(args, stop)
+	if args.get("required") and not item:
+		raise ValueError("Expected control was not found. Remaining commands stopped.")
 	return json.dumps({"matched": item is not None, "control": item}, ensure_ascii=False)

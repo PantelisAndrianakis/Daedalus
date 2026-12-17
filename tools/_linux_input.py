@@ -8,11 +8,13 @@ from typing import Any
 
 from gi.repository import Gio, GLib
 
+from tools._safety import Takeover
+
 PORTAL: str = "org.freedesktop.portal.Desktop"
 ROOT: str = "/org/freedesktop/portal/desktop"
 REMOTE: str = "org.freedesktop.portal.RemoteDesktop"
 KEYS: dict[str, int] = {
-	"ctrl": 0xffe3, "shift": 0xffe1, "alt": 0xffe9, "enter": 0xff0d, "tab": 0xff09, "esc": 0xff1b, "escape": 0xff1b,
+	"meta": 0xffeb, "ctrl": 0xffe3, "shift": 0xffe1, "alt": 0xffe9, "enter": 0xff0d, "tab": 0xff09, "esc": 0xff1b, "escape": 0xff1b,
 	"space": 32, "backspace": 0xff08, "delete": 0xffff, "left": 0xff51, "up": 0xff52, "right": 0xff53, "down": 0xff54,
 	"home": 0xff50, "end": 0xff57, "pageup": 0xff55, "pagedown": 0xff56, "insert": 0xff63,
 }
@@ -25,6 +27,7 @@ class Input:
 	def __init__(self, stop: threading.Event):
 		self.stop: threading.Event = stop
 		self.session: str = ""
+		self.takeover: Takeover | None = None
 		self.bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
 		session: str = os.environ.get("XDG_SESSION_TYPE", "")
 		wslg: bool = bool(os.environ.get("WSL_DISTRO_NAME") and not os.environ.get("XDG_CURRENT_DESKTOP"))
@@ -52,7 +55,7 @@ class Input:
 			GLib.MainContext.default().iteration(False)
 			return
 		event: ctypes.Array = ctypes.create_string_buffer(256)
-		if self.x.XCheckTypedEvent(self.display, 2, event):
+		if (self.takeover and self.takeover.taken()) or self.x.XCheckTypedEvent(self.display, 2, event):
 			self.stop.set()
 
 	def focused(self, pid: int) -> int:
@@ -127,7 +130,7 @@ class Input:
 		parts: list[str] = shortcut.strip().lower().replace("++", "+plus").split("+")
 		if shortcut == "+":
 			parts = ["plus"]
-		if len(parts) > 4 or any(part not in ("ctrl", "alt", "shift") for part in parts[:-1]):
+		if len(parts) > 4 or any(part not in ("ctrl", "alt", "shift", "meta") for part in parts[:-1]):
 			raise ValueError("Unsupported keyboard shortcut.")
 		if parts[-1] in ("ctrl", "shift", "alt"):
 			raise ValueError("Specify a key after the modifier.")
@@ -148,6 +151,8 @@ class Input:
 
 		self.connect()
 		held: list[int] = []
+		if self.takeover:
+			self.takeover.syntheticEscape = parts[-1] in ("esc", "escape")
 		try:
 			for symbol in symbols:
 				check()
@@ -167,6 +172,8 @@ class Input:
 					self.xt.XTestFakeKeyEvent(self.display, symbol, 0, 0)
 			if not self.wayland:
 				self.x.XSync(self.display, 0)
+			if self.takeover:
+				self.takeover.syntheticEscape = False
 
 	def position(self, window: int) -> tuple[int, int, int]:
 		child = ctypes.c_ulong()
@@ -175,14 +182,16 @@ class Input:
 			raise ValueError("Cannot identify the pointer location.")
 		return child.value, coords[0], coords[1]
 
-	def pointer(self, window: int, x: int, y: int, steps: int, check: Any) -> None:
+	def pointer(self, window: int, x: int, y: int, steps: int, check: Any, right: bool = False) -> None:
 		if self.wayland:
 			raise ValueError("Use an accessible control name for Wayland clicks or scroll using the focused page.")
 		check()
+		if self.takeover and self.takeover.anchor is not None:
+			self.takeover.anchor = (x, y)
 		self.xt.XTestFakeMotionEvent(self.display, -1, x, y, 0)
 		self.x.XSync(self.display, 0)
 		check()
-		button: int = 1
+		button: int = 3 if right else 1
 		if steps:
 			button = 4 if steps > 0 else 5
 		for _ in range(abs(steps) or 1):

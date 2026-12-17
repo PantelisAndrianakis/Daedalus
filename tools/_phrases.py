@@ -13,6 +13,7 @@ KEYS: dict[str, str] = {
 	"save as": "Ctrl+Shift+S", "focus address bar": "Ctrl+L", "new window": "Ctrl+N",
 }
 ALIASES: dict[str, str] = {
+	"a bit more": "a little more",
 	"go to the next tab": "next tab", "go to the previous tab": "previous tab", "switch to the next tab": "next tab",
 	"switch to the previous tab": "previous tab", "open a tab": "new tab", "close this tab": "close tab",
 	"reload the page": "refresh", "refresh the page": "refresh", "hit enter": "press enter", "press return": "press enter",

@@ -300,6 +300,17 @@ class Desktop:
 		if name == "open_application":
 			return self.launch(args, reply, follow)
 		if name == "switch_window":
+			if args.get("cycle"):
+				before: str = self.activeWindow()
+				self.activate(before)
+				self.input.key("alt+tab", self.keyboardFocus)
+				self.stop.wait(0.35)
+				after: str = self.activeWindow()
+				if not after or before == after:
+					raise ValueError("No verified application switch.")
+				self.window(after)
+				reply["follow"]["window"] = after
+				return "Switched apps."
 			title: str = args["title"].strip().casefold()
 			windows: dict = self.windows()
 			exact: list = [key for key, value in windows.items() if value.casefold() == title]
@@ -312,6 +323,9 @@ class Desktop:
 
 		key: str = args.get("window", self.target)
 		self.frame = self.window(key)
+		if name == "inspect_window" and args.get("hide"):
+			self.numbered = None
+			return "Numbers cleared."
 		if name == "inspect_window" and args.get("numbers"):
 			from tools._numbers import numbered
 			return numbered(self, args, self.stop, key)
@@ -332,6 +346,10 @@ class Desktop:
 					break
 			return "\n".join(lines) or "No visible controls on this page."
 
+		if name == "wait_for" and args.get("pause"):
+			self.stop.wait(0.4)
+			self.check()
+			return "Waited."
 		if name in ("wait_for", "verify_ui"):
 			deadline: float = time.monotonic() + min(60, max(1, args.get("seconds", 10)))
 			while True:
@@ -340,12 +358,18 @@ class Desktop:
 					if args["title"].casefold() in self.frame.property("Name").casefold():
 						return json.dumps({"window": key, "title": self.frame.property("Name")})
 				else:
+					if args.get("required"):
+						self.guard()
 					match = self.match(args)
 					if name == "verify_ui":
+						if args.get("required") and not match:
+							raise ValueError("Expected control was not found. Remaining commands stopped.")
 						return json.dumps({"matched": match is not None, "control": match[1] if match else None})
 					if match:
 						return json.dumps(match[1])
 				if time.monotonic() >= deadline:
+					if args.get("required"):
+						raise ValueError("Expected control did not appear. Remaining commands stopped.")
 					return "Timed out without a match."
 				self.stop.wait(0.2)
 
@@ -358,7 +382,7 @@ class Desktop:
 		if name == "press_key":
 			shortcut: str = args["key"].lower().replace(" ", "")
 			parts: list[str] = shortcut.split("+")
-			if self.target and ("alt" in parts or ("ctrl" in parts and parts[-1] in ("esc", "escape"))):
+			if self.target and ("meta" in parts or "alt" in parts or ("ctrl" in parts and parts[-1] in ("esc", "escape"))):
 				raise ValueError("System shortcuts require Full control.")
 			self.input.key(shortcut, self.keyboardFocus)
 			return "Shortcut sent."
@@ -376,6 +400,9 @@ class Desktop:
 				raise ValueError("Choose an approved Linux browser window.")
 			return browserAction(self, args)
 		if name == "screenshot":
+			if "record" in args or args.get("clipboard"):
+				from tools._capture import export
+				return export(self, args, self.stop)
 			with tempfile.TemporaryDirectory() as folder:
 				image: Path = Path(folder, "window.png")
 				if self.input.wayland:
@@ -392,6 +419,10 @@ class Desktop:
 
 		if name not in ("point_to", "click", "scroll"):
 			raise ValueError("Unsupported Linux action.")
+		if args.get("_reviewed"):
+			from tools._safety import describe
+			if describe(self, args, self.stop, False) != args["_reviewed"]:
+				raise ValueError("The reviewed click target changed.")
 		control: Node | None = None
 		if name == "click" and "number" in args:
 			from tools._numbers import numbered
@@ -404,7 +435,7 @@ class Desktop:
 			args.update(x=details["x"], y=details["y"])
 
 		left, top, width, height = self.frame.rect()
-		if name == "click" and args.get("double") and "x" not in args and "y" not in args and not self.input.wayland:
+		if name == "click" and (args.get("cursor") or args.get("double")) and "x" not in args and "y" not in args and not self.input.wayland:
 			_, pointerX, pointerY = self.input.position(self.input.focused(self.pid))
 			args.update(x=pointerX - left, y=pointerY - top)
 		x: int = args.get("x", width // 2 if name == "scroll" else -1)
@@ -442,7 +473,7 @@ class Desktop:
 				self.input.pointer(self.input.focused(self.pid), left + x, top + y, steps, self.guard)
 			return "Scroll sent."
 
-		if control and not args.get("double"):
+		if control and not args.get("double") and not args.get("right"):
 			self.guard()
 			if not control.state() & ENABLED:
 				raise ValueError("Control is disabled.")
@@ -451,7 +482,7 @@ class Desktop:
 			if self.input.wayland:
 				raise ValueError("Wayland requires a named accessible control for clicks.")
 			for _ in range(2 if args.get("double") else 1):
-				self.input.pointer(self.input.focused(self.pid), left + x, top + y, 0, self.guard)
+				self.input.pointer(self.input.focused(self.pid), left + x, top + y, 0, self.guard, args.get("right", False))
 		if args.get("expect"):
 			for _ in range(10):
 				self.stop.wait(0.15)

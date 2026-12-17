@@ -9,6 +9,7 @@ from pathlib import Path
 from tkinter import filedialog, ttk
 
 from tools import coding_tools
+from core import voice
 
 from ui import lang
 from core.config import HERE, IMAGE_PATTERNS, IS_WINDOWS, LOCAL_MODEL, NO_MMPROJ, UI_FONT
@@ -166,7 +167,8 @@ class Dialogs:
 		return result
 
 	def reviewTool(self, request: tuple) -> None:
-		name, detail, decision, team = request
+		name, detail, decision, team = request[:4]
+		review: dict = request[4] if len(request) > 4 else {}
 		if self.team is not team or self.stopEvent.is_set() or not self.chatBusy:
 			decision.put(False)
 			return
@@ -227,7 +229,7 @@ class Dialogs:
 		window.title("Daedalus · Review action")
 		window.transient(self.root)
 		width: int = 720
-		height: int = 420
+		height: int = 660 if review.get("image") else 420
 		x: int = self.root.winfo_x() + (self.root.winfo_width() - width) // 2
 		y: int = self.root.winfo_y() + (self.root.winfo_height() - height) // 2
 		window.geometry(f"{width}x{height}+{x}+{y}")
@@ -237,7 +239,22 @@ class Dialogs:
 		disclosure: str = "Review this local action. Approval applies once." if model == LOCAL_MODEL else lang.tr("Allow once and share the result with {0}? Results can include file contents and command output.").format(model)
 		if name == "plugin_permission":
 			disclosure = "Review the plugin action. Shared permissions persist across updates and rollbacks."
+		listening: voice.VoiceTurn | None = None
+		if review:
+			disclosure += " Expires in 24 seconds. Press Alt+A to allow or Esc to cancel."
+			if self.talkDraft is not None:
+				voice.hush()
+				if self.talkTurn:
+					self.talkTurn.stop.set()
+					self.talkTurn = None
+				disclosure += " Say cancel." if review["manual"] else " Say allow or cancel."
 		ttk.Label(window, text=disclosure, wraplength=640, justify="left", foreground=MUTED).pack(anchor="w", padx=18, pady=(0, 10))
+		if review.get("image"):
+			from PIL import ImageTk
+			preview = ImageTk.PhotoImage(review["image"], master=window)
+			picture = tk.Label(window, image=preview, bd=0)
+			picture.image = preview
+			picture.pack()
 		bar: ttk.Frame = ttk.Frame(window)
 		bar.pack(side="bottom", fill="x", padx=18, pady=14)
 		body: tk.Text = tk.Text(window, bg=WORKSPACE, fg=TEXT, font=(MONO_FONT, 10), wrap="char", padx=12, pady=10, bd=0, width=1, height=1)
@@ -253,18 +270,49 @@ class Dialogs:
 		body.configure(state="disabled")
 
 		def finish(allowed: bool | str) -> None:
+			if self.reviewWindow is not window:
+				return
+			if listening:
+				listening.stop.set()
 			self.reviewWindow = None
 			window.destroy()
 			decision.put(allowed)
 
 		ttk.Button(bar, text="Approve" if name == "plugin_permission" else "Allow once", style="Apply.TButton", command=lambda: finish(True)).pack(side="right")
 		# Not for the shell, which can do anything, nor for the tools that are reviewed every time by design.
-		if name not in coding_tools.ALWAYS_REVIEWED and name not in ("run_command", "run_background"):
+		if not review and name not in coding_tools.ALWAYS_REVIEWED and name not in ("run_command", "run_background"):
 			ttk.Button(bar, text="Always in this chat", style="Action.TButton", command=lambda: finish("always")).pack(side="right", padx=(0, 10))
 		deny: ttk.Button = ttk.Button(bar, text="Decline", style="Action.TButton", command=lambda: finish(False))
 		deny.pack(side="right", padx=10)
 		window.protocol("WM_DELETE_WINDOW", lambda: finish(False))
 		window.bind("<Escape>", lambda event: finish(False))
+		if review:
+			def hear() -> None:
+				nonlocal listening
+				if self.reviewWindow is not window or self.talkDraft is None or self.stopEvent.is_set():
+					if listening:
+						listening.stop.set()
+					return
+				if listening is None:
+					listening = voice.VoiceTurn()
+					threading.Thread(target=listening.listen, daemon=True).start()
+				elif listening.done.is_set():
+					answer: str = listening.text.strip().rstrip(".!?").casefold()
+					if answer in ("cancel", "stop", "decline", "no"):
+						finish(False)
+						return
+					if answer == "allow" and not review["manual"] and not voice.speaking():
+						finish(True)
+						return
+					if listening.error:
+						return
+					listening = None
+				window.after(100, hear)
+
+			window.bind("<Alt-a>", lambda event: finish(True))
+			window.bind("<Destroy>", lambda event: listening.stop.set() if event.widget is window and listening else None, add="+")
+			window.after(24000, lambda: finish(False))
+			window.after(450, hear)
 		window.grab_set()
 		deny.focus_set()
 

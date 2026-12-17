@@ -5,6 +5,8 @@ NAME: str = "screenshot"
 DESCRIPTION: str = "Save an approved window PNG locally. Optional question uses local vision only."
 PARAMETERS: dict = {
 	"window": ("string?", "ID from list_windows, required in Full control"),
+	"record": ("integer?", "Record 1 to 15 seconds without audio"),
+	"clipboard": ("boolean?", "Replace the clipboard with the window image"),
 	"question": ("string?", "Question for the running local vision model"),
 }
 
@@ -17,6 +19,9 @@ def run(path: Path, args: dict, stop: threading.Event, snapshots: dict[Path, byt
 
 	grant = args["_desktop"]
 	hwnd: int = grant.activate(args, stop)
+	if "record" in args or args.get("clipboard"):
+		from .._capture import export
+		return export(grant, args, stop)
 	_, _, width, height = win32gui.GetClientRect(hwnd)
 	if width * height <= 0:
 		raise ValueError("Choose a visible window.")

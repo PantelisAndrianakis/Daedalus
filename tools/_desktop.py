@@ -10,7 +10,8 @@ from collections.abc import Callable, Iterator
 from ctypes import wintypes
 from typing import Any
 
-from . import _phrases
+from . import _commands, _phrases
+from ._safety import Takeover
 from .coding_tools import Cancelled
 
 try:
@@ -84,7 +85,7 @@ WEBSITES: dict[str, str] = {
 	"github": "github.com",
 	"reddit": "www.reddit.com",
 }
-EXTRA_STARTS: str = "|".join(re.escape(word.rstrip()) for word in (*_phrases.ALIASES, *_phrases.PREFIXES, *_phrases.FOLLOW, "double click", "please", "show numbers"))
+EXTRA_STARTS: str = "|".join(re.escape(word.rstrip()) for word in (*_commands.STARTS, *_phrases.ALIASES, *_phrases.PREFIXES, *_phrases.FOLLOW, "double click", "please", "show numbers"))
 COMMAND_SEPARATOR: re.Pattern = re.compile(r'"[^"]*"|“[^”]*”|((?:,?\s+(?:and then|then|and|μετά|και μετά|luego|puis|dann)|,)\s+)(?=(?:open|launch|switch to|click|press [^,\r\n]{1,80}? button|type|point to|label|scroll up|scroll down|show controls|take a screenshot|screenshot|go to|search (?:you ?tube )?for|' + EXTRA_STARTS + "|" + "|".join(VOICE_KEYS) + "|" + "|".join(BROWSER_COMMANDS) + r')\b)', re.IGNORECASE)
 
 def websiteHost(text: str) -> str:
@@ -192,8 +193,10 @@ def localCommand(text: str, window: str | None = None, previous: dict | None = N
 			return previous.copy()
 		else:
 			raise ValueError("Say the full command. Only navigation and zoom can repeat.")
+	elif window is not None and (parsed := _commands.parse(command, key)) is not None:
+		name, args = parsed
 	elif window is not None and key in VOICE_KEYS:
-		name: str = "press_key"
+		name = "press_key"
 		args["key"] = VOICE_KEYS[key]
 	elif window is not None and key.startswith("press ") and key.endswith(" button"):
 		name = "click"
@@ -298,12 +301,16 @@ def windows() -> dict[str, str]:
 
 class Grant:
 	tolerance: int = 0
+	drift: int = 10
+	reviewMode: str = "sensitive"
+	monitoring: bool = False
 
 	def __init__(self, session: str, target: str, emergency: Callable):
 		self.session: str = session
 		self.target: str = target
 		self.revoked: threading.Event = threading.Event()
 		self.ready: threading.Event = threading.Event()
+		self.takeover: Takeover = Takeover(self)
 		# When a desktop tool last ran; the window shows its edge glow only shortly after, not for replies that never touch the desktop.
 		self.used: float = float("-inf")
 		self.thread: threading.Thread = threading.Thread(target=self.watch, args=(emergency,), daemon=True)
@@ -323,12 +330,16 @@ class Grant:
 		message: wintypes.MSG = wintypes.MSG()
 		try:
 			while not self.revoked.wait(0.025):
-				if user.PeekMessageW(ctypes.byref(message), None, 0x0312, 0x0312, 1):
+				if self.takeover.taken() or user.PeekMessageW(ctypes.byref(message), None, 0x0312, 0x0312, 1):
 					self.revoked.set()
 					emergency(self)
 					return
 		finally:
 			user.UnregisterHotKey(None, 1)
+
+	def monitor(self, enabled: bool) -> None:
+		self.takeover.arm(enabled, self.drift)
+		self.monitoring = enabled
 
 	def check(self, stop: threading.Event) -> None:
 		self.used = time.monotonic()
@@ -393,7 +404,12 @@ class Grant:
 
 		point: tuple = self.point(args, stop)
 		for _ in range(2):
-			win32api.SetCursorPos(point)
+			with self.takeover.lock:
+				if self.takeover.taken():
+					raise Cancelled("Pointer moved. Desktop actions stopped.")
+				win32api.SetCursorPos(point)
+				if self.takeover.anchor is not None:
+					self.takeover.anchor = point
 			hwnd: int = self.window(args, stop, True)
 			current: tuple = win32api.GetCursorPos()
 			if current == point:
@@ -432,7 +448,14 @@ class Grant:
 		if not expected:
 			raise ValueError("Provide an exact control name, id, type, value or enabled state.")
 
+		match: dict | None = None
+		if args.get("required"):
+			self.window(args, stop, True)
 		for control, item in self.controls(args, stop):
 			if all(item.get(k) == value for k, value in expected.items()):
-				return item
-		return None
+				if not args.get("required"):
+					return item
+				if match:
+					raise ValueError("Multiple controls matched. Remaining commands stopped.")
+				match = item
+		return match

@@ -37,7 +37,7 @@ def numbered(desktop: Any, args: dict, stop: threading.Event, key: str) -> Any:
 		identifier: tuple = tuple(node.GetRuntimeId()) if windows else node.address
 		rows.append((identifier, item["name"], item["type"], item["id"], x, y))
 		nodes.append(node)
-		if len(rows) == 40:
+		if len(rows) == 48:
 			break
 	if number:
 		if previous[2] != rows or number > len(rows):

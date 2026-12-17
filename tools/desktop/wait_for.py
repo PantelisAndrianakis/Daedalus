@@ -13,6 +13,8 @@ PARAMETERS: dict = {
 	"value": ("string?", "Exact field value"),
 	"enabled": ("boolean?", "Expected enabled state"),
 	"title": ("string?", "Substring of window title instead of a control"),
+	"required": ("boolean?", "Stop the chain unless a unique control appears"),
+	"pause": ("boolean?", "Pause for 400 milliseconds"),
 	"seconds": ("integer?", "Timeout 1 to 60, default 10"),
 }
 
@@ -21,6 +23,10 @@ def run(path: Path, args: dict, stop: threading.Event, snapshots: dict[Path, byt
 	from .._desktop import windows
 
 	grant = args["_desktop"]
+	if args.get("pause"):
+		stop.wait(0.4)
+		grant.check(stop)
+		return "Waited."
 	seconds: int = args.get("seconds", 10)
 	if seconds < 1:
 		raise ValueError("Choose 1 second or more.")
@@ -38,4 +44,6 @@ def run(path: Path, args: dict, stop: threading.Event, snapshots: dict[Path, byt
 				if item:
 					return json.dumps(item, ensure_ascii=False)
 			stop.wait(0.2)
+	if args.get("required"):
+		raise ValueError("Expected control did not appear. Remaining commands stopped.")
 	return "Timed out without a match."

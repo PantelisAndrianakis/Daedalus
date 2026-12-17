@@ -126,13 +126,15 @@ class Recorder:
 			self.process = None
 
 class VoiceTurn:
-	"""Start one speculative transcription during a pause and discard it if speech resumes."""
+	"""Show partial speech locally and submit only the completed utterance."""
 	def __init__(self):
 		self.stop: threading.Event = threading.Event()
 		self.done: threading.Event = threading.Event()
 		self.text: str = ""
 		self.error: str = ""
 		self.status: str = "Starting"
+		self.language: str | None = None
+		self.probe: bool = False
 		self.window: str | None = None
 		self.interrupt: bool = False
 		self.interrupted: threading.Event = threading.Event()
@@ -157,11 +159,16 @@ class VoiceTurn:
 					with wave.open(str(path), "wb") as clip:
 						clip.setparams((1, 2, rate, 0, "NONE", "not compressed"))
 						clip.writeframes(samples)
+					if self.language:
+						return transcribe(path, self.language)
 					return transcribe(path)
 
 			def preview(samples: bytes, result: Future[str]) -> None:
 				try:
-					result.set_result(decode(samples))
+					text: str = decode(samples)
+					if not self.stop.is_set() and not self.done.is_set():
+						self.status = "Listening: " + text[-90:]
+					result.set_result(text)
 				except Exception as error:
 					result.set_exception(error)
 
@@ -197,6 +204,9 @@ class VoiceTurn:
 					if level > max(0.006, noise * 3):
 						voiced += 1
 						quiet = 0
+						if voiced == 3 and self.probe:
+							self.status = "Microphone detected sound."
+							return
 						if voiced == 3 and self.interrupt and not self.stop.is_set():
 							self.interrupted.set()
 							hush()
@@ -213,7 +223,7 @@ class VoiceTurn:
 							voiced = 0
 						if len(blocks) > 8:
 							blocks.pop(0)
-					elif quiet == 7 and early is None:
+					elif (quiet == 7 or (not quiet and voiced % 40 == 0)) and (early is None or early.done()):
 						earlyVoiced = voiced
 						early = Future()
 						threading.Thread(target=preview, args=(b"".join(blocks), early), daemon=True).start()
@@ -234,7 +244,7 @@ class VoiceTurn:
 		finally:
 			self.done.set()
 
-def transcribe(path: Path) -> str:
+def transcribe(path: Path, language: str | None = None) -> str:
 	"""Speech in path as text. The first call loads the model, downloading it into models/whisper if the download window was skipped."""
 	global _model, _loaded
 	try:
@@ -249,6 +259,8 @@ def transcribe(path: Path) -> str:
 				downloadModel(lambda done, total: None)
 			_model = WhisperModel(str(modelFolder()), device="cpu", compute_type="int8")
 			_loaded = MODEL
+		if language in LANGUAGES:
+			return _spoken(path, language)[0]
 		heard: tuple[str, str] = _spoken(path, None)
 		if heard[1] in LANGUAGES:
 			return heard[0]

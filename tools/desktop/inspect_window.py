@@ -8,12 +8,16 @@ PARAMETERS: dict = {
 	"window": ("string?", "ID from list_windows, required in Full control"),
 	"offset": ("integer?", "Controls to skip"),
 	"names_only": ("boolean?", "List visible names without field values or coordinates"),
+	"hide": ("boolean?", "Clear numbered selections"),
 	"numbers": ("boolean?", "Show temporary numbers for visible controls"),
 }
 
 def run(path: Path, args: dict, stop: threading.Event, snapshots: dict[Path, bytes]) -> str:
 	import uiautomation as auto
 
+	if args.get("hide"):
+		args["_desktop"].numbered = None
+		return "Numbers cleared."
 	offset: int = args.get("offset", 0)
 	if offset < 0:
 		raise ValueError("Offset must be nonnegative.")

@@ -1,0 +1,164 @@
+"""Observe pointer displacement and Escape only while desktop work is active."""
+import base64
+import ctypes
+import io
+import os
+import subprocess
+import threading
+from typing import Any
+
+def reviewLevel(name: str, args: dict, mode: str) -> str:
+	if name in ("list_windows", "inspect_window", "verify_ui", "wait_for"):
+		return ""
+	if name == "screenshot" and (args.get("clipboard") or "record" in args):
+		return "manual"
+	if name == "click" and ("number" in args or args.get("cursor")):
+		return "preview"
+	if mode == "existing":
+		return ""
+	if name == "click":
+		return "preview"
+	if name in ("type_text", "close_window", "screenshot"):
+		return "manual"
+	if name == "press_key":
+		key: str = args["key"].casefold()
+		if key not in ("left", "right", "up", "down", "pageup", "pagedown", "tab", "home", "end", "ctrl+tab", "ctrl+shift+tab", "ctrl++", "ctrl+-", "ctrl+0", "ctrl+f"):
+			return "manual"
+	if name == "browser_action" and args["action"] in ("close", "search", "navigate", "youtube"):
+		return "manual"
+	if mode == "every" or name == "open_application":
+		return "voice"
+	return ""
+
+def describe(desktop: Any, args: dict, stop: threading.Event, image: bool) -> dict:
+	from tools._live import capture
+
+	key: str = args.get("window", desktop.target)
+	x: int = args.get("x", -1)
+	y: int = args.get("y", -1)
+	label: str = ""
+	identity: list = []
+	if os.name == "nt":
+		import uiautomation as auto
+		import win32gui
+
+		hwnd: int = desktop.window(args, stop)
+		title: str = win32gui.GetWindowText(hwnd)
+		_, _, width, height = win32gui.GetClientRect(hwnd)
+		if "number" not in args and any(field in args for field in ("name", "button", "id")):
+			button: str = args.get("button", "").casefold()
+			with auto.UIAutomationInitializerInThread():
+				for node, item in desktop.controls(args, stop):
+					if button:
+						if item["type"] not in ("ButtonControl", "SplitButtonControl"):
+							continue
+						candidate: str = item["name"].strip().casefold()
+						if not candidate or candidate not in (button, button.removeprefix("the "), button.removesuffix(" button"), button.removeprefix("the ").removesuffix(" button")):
+							continue
+					elif any(item[field].casefold() != args[field].casefold() for field in ("name", "id") if field in args):
+						continue
+					if identity or not item["enabled"]:
+						raise ValueError("Control is ambiguous or disabled.")
+					identity = list(node.GetRuntimeId())
+					label, x, y = item["name"], item["x"], item["y"]
+		elif args.get("cursor") or (args.get("double") and x < 0):
+			desktop.window(args, stop, True)
+			x, y = win32gui.ScreenToClient(hwnd, win32gui.GetCursorPos())
+	else:
+		desktop.frame = desktop.window(key)
+		title = str(desktop.frame.property("Name"))
+		left, top, width, height = desktop.frame.rect()
+		if "number" not in args and any(field in args for field in ("name", "button", "id")):
+			match = desktop.match(args)
+			if not match or not match[1]["enabled"]:
+				raise ValueError("No enabled control matched.")
+			node, item = match
+			identity = list(node.address)
+			label, x, y = item["name"], item["x"], item["y"]
+		elif args.get("cursor") or (args.get("double") and x < 0):
+			if desktop.input.wayland:
+				raise ValueError("Use a named control on Wayland.")
+			desktop.guard()
+			_, px, py = desktop.input.position(desktop.input.focused(int(key.partition("@")[0])))
+			x, y = px - left, py - top
+	if "number" in args:
+		import time
+		saved = getattr(desktop, "numbered", None)
+		if not saved or saved[0] != key or time.monotonic() > saved[1] or not 1 <= args["number"] <= len(saved[2]):
+			raise ValueError("Say show numbers again.")
+		runtime, label, _, _, x, y = saved[2][args["number"] - 1]
+		identity = list(runtime)
+	if not (0 <= x < width and 0 <= y < height):
+		raise ValueError("Cannot verify the click point inside this window.")
+	result: dict = {"window": key, "title": title, "label": label, "identity": identity, "x": int(x), "y": int(y), "width": int(width), "height": int(height)}
+	if image:
+		try:
+			result["png"] = base64.b64encode(capture(desktop, key, stop)).decode("ascii")
+		except (OSError, ValueError, subprocess.SubprocessError):
+			pass
+	return result
+
+def preview(grant: Any, args: dict, stop: threading.Event) -> dict:
+	from PIL import Image, ImageDraw
+
+	if os.name == "nt":
+		result: dict = describe(grant, args, stop, True)
+	else:
+		backend = grant
+		if grant.automatic and "@" in args.get("window", ""):
+			backend = grant.linux
+		result = backend.request({"op": "preview", "args": args}, stop)["target"]
+	png: str = result.pop("png", "")
+	if args.pop("cursor", False) or (args.get("double") and not result["identity"]):
+		args.update(x=result["x"], y=result["y"])
+	args["_reviewed"] = result.copy()
+	if png:
+		with Image.open(io.BytesIO(base64.b64decode(png))) as frame:
+			frame.thumbnail((600, 230))
+			x: int = round(frame.width * result["x"] / result["width"])
+			y: int = round(frame.height * result["y"] / result["height"])
+			image = frame.convert("RGB")
+			ImageDraw.Draw(image).ellipse((x-10, y-10, x+10, y+10), outline="#ff3045", width=3)
+			result["image"] = image
+	return result
+
+class Takeover:
+	def __init__(self, source: Any):
+		self.source = source
+		self.anchor: tuple | None = None
+		self.limit: int = 10
+		self.syntheticEscape: bool = False
+		self.lock = threading.RLock()
+		if os.name != "nt" and not source.wayland:
+			self.escape = source.x.XKeysymToKeycode(source.display, 0xff1b)
+
+	def read(self) -> tuple[tuple, bool]:
+		if os.name == "nt":
+			import win32api
+			return win32api.GetCursorPos(), bool(win32api.GetAsyncKeyState(27) & 0x8000)
+		keys = (ctypes.c_ubyte * 32)()
+		self.source.x.XQueryKeymap(self.source.display, keys)
+		root: int = self.source.x.XDefaultRootWindow(self.source.display)
+		_, x, y = self.source.position(root)
+		return (x, y), bool(keys[self.escape // 8] & (1 << (self.escape % 8)))
+
+	def arm(self, enabled: bool, limit: int) -> None:
+		with self.lock:
+			self.anchor = None
+			if enabled:
+				if os.name != "nt" and self.source.wayland:
+					return
+				self.limit = limit
+				self.anchor = self.read()[0]
+
+	def taken(self) -> bool:
+		with self.lock:
+			if self.anchor is None:
+				return False
+			try:
+				point, escape = self.read()
+			except Exception:
+				return True
+			if escape and not self.syntheticEscape:
+				return True
+			return max(abs(point[0] - self.anchor[0]), abs(point[1] - self.anchor[1])) > self.limit

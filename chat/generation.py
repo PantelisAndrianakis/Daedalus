@@ -17,7 +17,7 @@ from collections.abc import Callable
 from itertools import count
 from pathlib import Path
 
-from tools import _desktop, _logs, _notify, _plugin_turn, _skills, coding_tools
+from tools import _desktop, _logs, _notify, _plugin_turn, _safety, _skills, coding_tools
 from tools._goal import Goal
 from tools._vcs import guidance, repository
 from tools.agents._team import Team
@@ -299,8 +299,18 @@ def streamChat(messages: list[dict], stopEvent: threading.Event, onDelta: Callab
 		timings: dict = {}
 		offered: set[str] = coding_tools.offered(active, desktop)
 		payload: dict = {"messages": messages, "stream": True, "tools": [tool for tool in coding_tools.TOOLS if tool["function"]["name"] in offered], "parallel_tool_calls": parallel}
-		if not turn and not api and services.get("voiceView"):
-			payload["messages"] = services.pop("voiceView").attach(messages, session)
+		if not api and services.get("voiceView"):
+			view = services["voiceView"]
+			if redirect:
+				view.stop.set()
+			if not view.stop.is_set() or not turn:
+				try:
+					payload["messages"] = view.attach(messages, session)
+				except ValueError:
+					view.stop.set()
+					if not turn:
+						raise
+					onDelta("activity", "Screen sharing ended for this reply.")
 		if api:
 			# parallel_tool_calls is a llama.cpp field; the usage count has to be asked for.
 			del payload["parallel_tool_calls"]
@@ -531,8 +541,9 @@ class ChatGeneration:
 		usage: Usage = Usage()
 		runtime: dict = {"sandbox": bool(self.settings.get("sandbox_shell")), "usage": usage, "team": team, "tool_caps": getattr(self, "toolCapabilities", {}).copy(), "local_roles": model == LOCAL_MODEL and self.settings.get("local_roles", True)}
 		reviewLock: threading.Lock = threading.Lock()
-		if model == LOCAL_MODEL and not desktopCalls and self.liveView and self.liveView.stop.is_set() and self.liveView.desktop is desktop:
+		if self.sendingVoice and model == LOCAL_MODEL and not desktopCalls and self.liveView and self.liveView.desktop is desktop:
 			runtime["voiceView"] = self.liveView
+			self.liveView = None
 		autonomous: bool = self.autonomous
 		planning: bool = self.planning
 		runtime["planning"] = planning
@@ -574,6 +585,8 @@ class ChatGeneration:
 				self.events.put(("chat_done", (conversation["id"], {}, 0, lang.tr("Cannot save goal: {0}").format(error))))
 				return
 		systemPrompt: str = self.systemPrompt.get()
+		if self.sendingVoice and self.replyLanguage:
+			systemPrompt += "\nReply in " + self.replyLanguage + ". Preserve literal text and tool arguments."
 		systemPrompt += "\nThe chat shows Markdown tables as tables, and shows an image file from this computer when you write ![name](absolute path) on a line of its own. Use a table when you compare several things by the same properties or report several results, and show an image you made or were asked about when seeing it helps. Keep plain answers as plain text."
 		if planning:
 			systemPrompt += "\nPlan mode is on. Do not change anything: no file edits, no commands, no commits. Investigate with the reading tools until you understand the task and the code it touches, and ask the user when a choice is theirs. Then answer with the plan: numbered steps, each naming the files it changes and what changes, followed by how the result will be checked. The user reads the plan and decides whether to carry it out."
@@ -599,14 +612,19 @@ class ChatGeneration:
 		limit: int = self.settings["compact_at"] * self.contextSize // 100
 		started: float = time.monotonic()
 
-		def approve(name: str, detail: str) -> bool:
+		def approve(name: str, detail: str, action: dict | None = None) -> bool:
 			with reviewLock:
 				# The executor already turns these down in plan mode; this holds for any caller that skips its services.
 				if self.team is not team or self.stopEvent.is_set() or (planning and name not in coding_tools.PLAN_TOOLS):
 					return False
-				return review(name, detail)
+				allowed: bool = review(name, detail, action)
+				if allowed and desktop and name in coding_tools.WINDOW_TOOLS and not desktop.monitoring:
+					desktop.monitor(True)
+				return allowed
 
-		def review(name: str, detail: str) -> bool:
+		runtime["desktopApproval"] = approve
+
+		def review(name: str, detail: str, action: dict | None) -> bool:
 			description: str = name.replace("_", " ").capitalize() + " · " + detail.splitlines()[0]
 			if name in coding_tools.SHELLS:
 				description += " · " + detail.split("\n\n", 2)[-1][:300]
@@ -616,8 +634,13 @@ class ChatGeneration:
 			ask: bool = not autonomous and name not in coding_tools.READ_ONLY and name not in allowed and not coding_tools.editsWorkspace(name, detail.splitlines()[0], runtime.get("workspace", "")) and not (fullControl and name in coding_tools.DESKTOP)
 			if name in coding_tools.ALWAYS_REVIEWED:
 				ask = not (autonomous and fullControl)
+			level: str = ""
+			if desktop and action is not None:
+				level = _safety.reviewLevel(name, action, desktop.reviewMode)
 			shown: str = detail
-			if ask and self.settings.get("auto_review"):
+			if level:
+				ask = True
+			if ask and not level and self.settings.get("auto_review"):
 				allow, why = autoReview(next((message["content"] for message in reversed(conversation["messages"]) if message["role"] == "user"), ""), name, detail, usage)
 				if allow:
 					ask = False
@@ -625,10 +648,21 @@ class ChatGeneration:
 				else:
 					shown += "\n\n" + lang.tr("The reviewer left this to you: {0}").format(why)
 			if ask:
+				if desktop and desktop.monitoring:
+					desktop.monitor(False)
 				decision: queue.Queue = queue.Queue()
-				self.events.put(("review", (name, shown, decision, team)))
+				options: dict = {}
+				if level:
+					options["manual"] = level == "manual"
+					if level == "preview":
+						targetInfo: dict = _safety.preview(desktop, action, self.stopEvent)
+						label: str = targetInfo["label"]
+						options["image"] = targetInfo.get("image")
+						options["manual"] = not options["image"] or label.casefold() not in ("next", "previous", "back", "play", "pause", "mute", "unmute", "search", "help", "zoom in", "zoom out")
+						shown = f"Window: {targetInfo['title']}\nTarget: {label or 'coordinates'} ({targetInfo['x']}, {targetInfo['y']})\n" + shown
+				self.events.put(("review", (name, shown, decision, team, options)))
 				# A request that came from Telegram can be approved from there as well as on the PC.
-				if self.gateway is not None and self.gatewayTurn == conversation["id"] and "telegram" in conversation:
+				if not level and self.gateway is not None and self.gatewayTurn == conversation["id"] and "telegram" in conversation:
 					self.pendingApproval = decision
 					self.gateway.send(conversation["telegram"], lang.tr("Approval needed. Answer yes, no or always here, or on the PC.") + "\n\n" + name.replace("_", " ").capitalize() + "\n" + detail[:3000])
 				try:
@@ -957,6 +991,14 @@ class ChatGeneration:
 			except Exception as e:
 				_logs.record("errors", "Local chat exception", e)
 				self.events.put(("chat_done", (conversation["id"], {}, time.monotonic() - started, str(e), usage.totals())))
+			finally:
+				if "voiceView" in runtime:
+					runtime["voiceView"].stop.set()
+				if desktop and desktop.monitoring:
+					try:
+						desktop.monitor(False)
+					except (OSError, ValueError, coding_tools.Cancelled):
+						desktop.revoked.set()
 
 		threading.Thread(target=worker, daemon=True).start()
 

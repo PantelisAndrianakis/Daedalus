@@ -55,7 +55,7 @@ Run workflow find with a phrase | /workflow list | /workflow delete find
 Keys
 Enter sends, Shift+Enter starts a new line
 Click the speaker to listen and send after a pause. Click again or press Escape to stop voice chat.
-Right-click the speaker to interrupt replies with headphones. With a local vision model and Desktop enabled, use Screen off to start sharing while speaking.
+Right-click the speaker for recognition and reply languages or to interrupt replies with headphones. With a local vision model and Desktop enabled, use Screen off to start sharing while speaking.
 Right-click Desktop for diagnostics, pointer tolerance and global activation. Ctrl+Shift+Space opens the floating bar.
 Say "show numbers" then "click 2" within 30 seconds. After scrolling try "a little more". After pointing to a control say "click that".
 Try "next tab", "zoom in", "find on page", "double click", "bold the selection" or "open downloads".
@@ -111,7 +111,7 @@ class Composer:
 		if self.talkDraft is not None:
 			self.stopTalk()
 			return
-		if self.recorder or self.transcribing or self.downloadBusy or self.pendingSend or self.readingDrop:
+		if self.testingInput or self.recorder or self.transcribing or self.downloadBusy or self.pendingSend or self.readingDrop:
 			self.showChatStatus("Finish the pending action before starting voice chat.", transient=True)
 			return
 		if self.input.get("1.0", "end-1c") or self.pendingImages or self.pendingDocuments or self.goalArmed:
@@ -142,7 +142,7 @@ class Composer:
 		if self.talkDraft is None or not self.desktop or self.chatModel.get() != LOCAL_MODEL or not serverReady():
 			self.showChatStatus("Start a local vision model, enable Desktop and turn on the speaker first.", transient=True)
 			return
-		if self.prompt("Share window during voice chat?", "While you speak, sample the active approved window about once a second. The local model receives the latest image for voice questions. Visible private information can appear in replies. Stop with Screen on or Escape.", "Share"):
+		if self.prompt("Share window during voice chat?", "Sample the approved window about once a second while you speak and during the reply. Each local model request for this question receives the latest image. Visible private information can appear in replies. Stop with Screen on or Escape.", "Share"):
 			if not self.desktop or self.desktop.revoked.is_set() or self.talkDraft != self.sendDraft():
 				return
 			self.sharing = threading.Event()
@@ -204,6 +204,9 @@ class Composer:
 			self.stopTalk()
 			return
 
+		if self.reviewWindow:
+			self.talkTimer = self.root.after(150, self.pollTalk)
+			return
 		turn: voice.VoiceTurn | None = self.talkTurn
 		if turn and turn.interrupted.is_set():
 			self.speechTail = ""
@@ -227,6 +230,7 @@ class Composer:
 
 		if turn is None:
 			turn = voice.VoiceTurn()
+			turn.language = self.commandLanguage
 			turn.interrupt = self.interruptSpeech
 			self.talkTurn = turn
 			activeWindow: Callable[[], str] | None = _desktop.activeWindow if _desktop.fullAccess(self.desktop, self.current["id"]) else None
@@ -240,8 +244,6 @@ class Composer:
 			self.liveView = _live.View(self.desktop, turn.window, self.sharing)
 			threading.Thread(target=self.liveView.sample, daemon=True).start()
 		elif turn.done.is_set():
-			if self.liveView:
-				self.liveView.stop.set()
 			self.talkTurn = None
 			if turn.error:
 				self.stopTalk()
@@ -254,9 +256,15 @@ class Composer:
 				return
 			if text:
 				self.input.insert("1.0", text)
-				self.send(voiceWindow=turn.window or "")
+				self.sendingVoice = True
+				try:
+					self.send(voiceWindow=turn.window or "")
+				finally:
+					self.sendingVoice = False
 				self.talkPending = self.pendingSend
-			self.liveView = None
+			if self.liveView:
+				self.liveView.stop.set()
+				self.liveView = None
 			self.talkTimer = self.root.after(100, self.pollTalk)
 			return
 
@@ -264,7 +272,7 @@ class Composer:
 
 	def startDictation(self) -> None:
 		"""First click records the microphone, the second transcribes the clip into the message box."""
-		if self.transcribing:
+		if self.testingInput or self.transcribing:
 			return
 		self.stopTalk()
 		# The microphone would record a reply that is being read out.
@@ -854,9 +862,30 @@ class Composer:
 
 		self.talkButton: ttk.Button = ttk.Button(side, image=self.talkImages[False], style="Attach.Tool.TButton", cursor="hand2", command=self.toggleTalk)
 		self.talkButton.pack(side="left")
+		self.commandLanguage: str | None = None
+		self.replyLanguage: str = ""
+		self.sendingVoice: bool = False
+		self.testingInput: bool = False
 		def interruptMode(event: tk.Event) -> None:
-			choice: int | None = self.popup(event.x_root, event.y_root, ["Wait for spoken replies", "Interrupt by speaking (headphones only)"])
-			if choice is not None:
+			choice: int | None = self.popup(event.x_root, event.y_root, ["Wait for spoken replies", "Interrupt by speaking (headphones only)", "Recognition language", "Reply language"], int(self.interruptSpeech))
+			if choice in (2, 3):
+				languages: list[str] = ["Automatic", "English", "Greek", "Spanish", "German", "French", "Chinese", "Arabic", "Swahili"]
+				codes: list[str | None] = [None, *voice.LANGUAGES]
+				selected: int = codes.index(self.commandLanguage) if choice == 2 else languages.index(self.replyLanguage or "Automatic")
+				index: int | None = self.popup(event.x_root, event.y_root, languages, selected)
+				if index is None:
+					return
+				if choice == 2:
+					self.commandLanguage = codes[index]
+					if self.talkTurn:
+						self.talkTurn.stop.set()
+						self.talkTurn = None
+					if self.liveView:
+						self.liveView.stop.set()
+						self.liveView = None
+				else:
+					self.replyLanguage = languages[index] if index else ""
+			elif choice is not None:
 				self.interruptSpeech = choice == 1
 				if self.talkTurn:
 					self.talkTurn.interrupt = self.interruptSpeech
@@ -876,7 +905,7 @@ class Composer:
 			if button is attach:
 				label: str = "Attach images"
 			elif button is self.talkButton:
-				label = "Start hands-free voice chat. Right-click for interruption settings."
+				label = "Start hands-free voice chat. Right-click for languages and interruption settings."
 				if self.talkDraft is not None:
 					label = "Stop listening and speaking (Esc)"
 					if self.talkTurn:
@@ -2057,9 +2086,54 @@ class Composer:
 		from ui.desktop_options import diagnostics
 
 		action: str = "Disable" if self.barKey else "Enable"
-		choice: int | None = self.popup(event.x_root, event.y_root, ["Check desktop and voice setup", "Pointer: strict", "Pointer: controller drift up to 4 px", "Floating command bar", action + " global Ctrl+Shift+Space"])
+		choice: int | None = self.popup(event.x_root, event.y_root, ["Check desktop and voice setup", "Pointer: strict", "Pointer: controller drift up to 4 px", "Floating command bar", action + " global Ctrl+Shift+Space", "Takeover sensitivity", "Desktop confirmations", "Test microphone", "Test window access"])
 		if choice == 0:
 			self.prompt("Desktop and voice setup", diagnostics())
+		elif choice in (7, 8):
+			if self.testingInput or self.talkDraft is not None or self.recorder or self.transcribing or self.chatBusy or voice.speaking():
+				self.showChatStatus("Stop voice chat and finish pending work first.", transient=True)
+				return
+			desktop: _desktop.Grant | None = self.desktop
+			if choice == 8 and not desktop:
+				self.showChatStatus("Enable Desktop first.", transient=True)
+				return
+			message: str = "Speak for up to six seconds. This checks sound levels without transcribing or saving audio."
+			if choice == 8:
+				message = "Focus the approved window within three seconds. With Full control this checks the active window. One local capture is discarded without sending it to a model."
+			if not self.prompt("Test access?", message, "Start"):
+				return
+			self.testingInput = True
+			probe = voice.VoiceTurn()
+			probe.probe = True
+
+			def checkWindow() -> None:
+				try:
+					if probe.stop.wait(3) or desktop.revoked.is_set():
+						raise ValueError("Window test cancelled.")
+					window: str = desktop.target or (_desktop.activeWindow() if IS_WINDOWS else desktop.activeWindow())
+					view = _live.View(desktop, window, probe.stop)
+					view.sample(True)
+					if not view.latest:
+						raise ValueError(view.error or "No window image.")
+					probe.status = "Window capture succeeded."
+				except Exception as error:
+					probe.error = str(error)
+				finally:
+					probe.done.set()
+
+			def report() -> None:
+				if not probe.done.is_set():
+					self.root.after(100, report)
+					return
+				self.testingInput = False
+				result: str = probe.error or probe.status
+				if result in ("Listening", "Starting"):
+					result = "No sustained sound detected."
+				self.prompt("Access test", result)
+
+			self.root.after(6000 if choice == 7 else 12000, probe.stop.set)
+			threading.Thread(target=probe.listen if choice == 7 else checkWindow, daemon=True).start()
+			report()
 		elif choice in (1, 2):
 			if not self.desktop:
 				self.showChatStatus("Enable Desktop first. Pointer settings last for this grant.", transient=True)
@@ -2070,6 +2144,20 @@ class Composer:
 			self.showBar()
 		elif choice == 4:
 			self.toggleBarKey()
+		elif choice == 5:
+			if not self.desktop:
+				self.showChatStatus("Enable Desktop first.", transient=True)
+				return
+			level: int | None = self.popup(event.x_root, event.y_root, ["Sensitive (5 px)", "Normal (10 px)", "Relaxed (16 px)", "Controller (32 px)"], 1)
+			if level is not None:
+				self.desktop.drift = (5, 10, 16, 32)[level]
+		elif choice == 6:
+			if not self.desktop:
+				self.showChatStatus("Enable Desktop first.", transient=True)
+				return
+			mode: int | None = self.popup(event.x_root, event.y_root, ["Sensitive actions and clicks", "Every action", "Use existing chat permissions"])
+			if mode is not None:
+				self.desktop.reviewMode = ("sensitive", "every", "existing")[mode]
 
 	def toggleDesktop(self) -> None:
 		if self.desktop:
@@ -2105,7 +2193,7 @@ class Composer:
 			return
 
 		target: str = ""
-		description: str = "Allow this chat to inspect and operate all external application windows, including windows opened later, without asking for each step? It can type, click, use shortcuts and change data."
+		description: str = "Allow this chat to inspect and operate all external application windows, including windows opened later? It can type, click, use shortcuts and change data."
 		if scope == 0:
 			try:
 				windows: dict[str, str] = _desktop.windows() if IS_WINDOWS else _desktop_link.windows(host)
@@ -2121,7 +2209,7 @@ class Composer:
 			target = list(windows)[index]
 			description = lang.tr("Allow this chat to inspect and operate {0} ({1})? Ask first and Autonomous still apply.").format(windows[target], target)
 
-		description += "\n\nWindow titles, accessible text and results go to the selected model. Desktop screenshots require confirmation unless both Full control and Autonomous are enabled. "
+		description += "\n\nWindow titles, accessible text and results go to the selected model. Click previews use local window images. Sensitive actions and clicks ask first by default. Right-click Desktop to change confirmations. "
 		if host is None:
 			description = "Automatic switching between Linux and Windows host apps\n\n" + description
 			description += "Click Desktop, press Ctrl+Shift+F12 in Daedalus or press Ctrl+Alt+F12 on Windows to revoke both desktops. "
@@ -2187,7 +2275,7 @@ class Composer:
 		elif choice == 2 and not self.autonomous:
 			model: str = self.chatModel.get()
 			disclosure: str = "" if model == LOCAL_MODEL else "\n\nThis provider can use its own tools and Daedalus tools. File contents, search results and command output can be sent to the cloud without further approval."
-			self.autonomous = self.prompt("Autonomous tools", lang.tr("Allow {0} and other selected providers to read and change files and run commands without asking?{1}\n\nCommands run as you and can access other folders, credentials and the network. With Desktop Full control, all tool confirmations are skipped, including file deletion, plugin installation and MCP calls. Shell commands and native tools can act independently. This applies across chats, providers and restarts until you select Ask first. Cloud providers can receive your data.").format(model, disclosure), "Enable") is not None
+			self.autonomous = self.prompt("Autonomous tools", lang.tr("Allow {0} and other selected providers to read and change files and run commands without asking?{1}\n\nCommands run as you and can access other folders, credentials and the network. With Desktop Full control, file deletion, plugin installation and MCP calls can run without confirmation. Desktop confirmation settings still apply. Shell commands and native tools can act independently. This applies across chats, providers and restarts until you select Ask first. Cloud providers can receive your data.").format(model, disclosure), "Enable") is not None
 
 
 		self.storeControl("autonomous", self.autonomous)

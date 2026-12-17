@@ -475,12 +475,20 @@ def _execute(call: dict, approve: Callable[[str, str], bool], stop: threading.Ev
 	if name == "blender_script":
 		detail += "\n\nRuns Python in Blender with access to files, processes and network services."
 	if name == "screenshot":
-		detail += "\n\nAttach a PNG to this conversation. Only local vision receives the pixels. The selected chat provider receives any analysis."
+		if "record" in args:
+			detail += "\n\nSave a silent window recording in Videos/Daedalus."
+		elif args.get("clipboard"):
+			detail += "\n\nReplace the clipboard with the approved window image."
+		else:
+			detail += "\n\nAttach a PNG to this conversation. Only local vision receives the pixels. The selected chat provider receives any analysis."
 
 	goal = services.get("goal") if services else None
 	if goal:
 		goal.gate()
-	if name != "ask_user" and not approve(name, detail):
+	if name in WINDOW_TOOLS and services and services.get("desktopApproval") is approve:
+		if not approve(name, detail, args):
+			raise Cancelled("Desktop action declined.")
+	elif name != "ask_user" and not approve(name, detail):
 		raise Cancelled("Request declined. No further tools ran.")
 
 	if stop.is_set():
@@ -583,6 +591,8 @@ def _execute(call: dict, approve: Callable[[str, str], bool], stop: threading.Ev
 	if name in DESKTOP:
 		grant.check(stop)
 		args["_desktop"] = grant
+		if services.get("reviewedClick") and name == "click":
+			args["_reviewed"] = services["reviewedClick"]
 		if name in ("open_application", "switch_window") and "followWindow" in services:
 			args["_followWindow"] = services["followWindow"]
 		if name == "screenshot":

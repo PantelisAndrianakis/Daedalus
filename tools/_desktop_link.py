@@ -114,6 +114,11 @@ class LinkedGrant(_desktop.Grant):
 		finally:
 			self._lock.release()
 
+	def monitor(self, enabled: bool) -> None:
+		if not self.revoked.is_set():
+			self.request({"op": "monitor", "enabled": enabled, "limit": self.drift}, self.revoked)
+		self.monitoring = enabled
+
 	def activeWindow(self) -> str:
 		try:
 			return self.request({"op": "active"})["window"]
@@ -130,7 +135,7 @@ class LinkedGrant(_desktop.Grant):
 		self.check(stop)
 		params: dict = {key: value for key, value in args.items() if not key.startswith("_")}
 		question: str = params.pop("question", "") if name == "screenshot" else ""
-		reply: dict = self.request({"op": name, "args": params, "follow": "_followWindow" in args, "tolerance": self.tolerance}, stop)
+		reply: dict = self.request({"op": name, "args": params, "follow": "_followWindow" in args, "tolerance": self.tolerance, "reviewed": args.get("_reviewed")}, stop)
 		self.check(stop)
 		if "_followWindow" in args:
 			args["_followWindow"].update(reply["follow"])
@@ -188,10 +193,28 @@ class AutomaticGrant(LinkedGrant):
 
 	def execute(self, name: str, args: dict, stop: threading.Event) -> str:
 		self.check(stop)
+		if name == "switch_window" and args.get("cycle"):
+			result: str = super().execute(name, args, stop)
+			if "_followWindow" in args:
+				key: str = self.activeWindow()
+				if not key:
+					raise ValueError("No verified application switch.")
+				args["_followWindow"]["window"] = key
+			return result
 		if name not in ("list_windows", "switch_window", "open_application"):
 			if "@" in args.get("window", ""):
 				self.linux.tolerance = self.tolerance
-				return self.linux.execute(name, args, stop)
+				if not self.monitoring or name not in ("click", "scroll"):
+					return self.linux.execute(name, args, stop)
+				self.monitor(False)
+				self.linux.drift = self.drift
+				try:
+					self.linux.monitor(True)
+					return self.linux.execute(name, args, stop)
+				finally:
+					self.linux.monitor(False)
+					if not self.revoked.is_set() and not stop.is_set():
+						self.monitor(True)
 			return super().execute(name, args, stop)
 
 		field: str = "app" if name == "open_application" else "title"
@@ -310,6 +333,21 @@ def serve() -> None:
 
 			try:
 				name: str = request["op"]
+				if name == "monitor":
+					if host:
+						grant.drift = request["limit"]
+						grant.monitor(request["enabled"])
+					else:
+						from tools._safety import Takeover
+						if linux.input.takeover is None:
+							linux.input.takeover = Takeover(linux.input)
+						linux.input.takeover.arm(request["enabled"], request["limit"])
+					respond({"ok": True})
+					continue
+				if name == "preview":
+					from tools._safety import describe
+					respond({"target": describe(grant if host else linux, request["args"], stop, True)})
+					continue
 				if name == "frame":
 					from tools._live import capture
 					frame: bytes = capture(grant if host else linux, request["window"], stop)
@@ -382,11 +420,14 @@ def serve() -> None:
 				pointer.tolerance = 4 if request.get("tolerance") == 4 else 0
 				if host:
 					services: dict = {"desktop": grant, "capture": lambda png: reply.update(png=base64.b64encode(png).decode("ascii"))}
+					services["reviewedClick"] = request.get("reviewed")
 					if request["follow"]:
 						services["followWindow"] = reply["follow"]
 					# The parent has already checked the session, plugins and user approval.
 					reply["result"] = coding_tools.execute({"name": name, "arguments": json.dumps(args)}, lambda *unused: True, stop, {}, "bridge", services)
 				else:
+					if request.get("reviewed"):
+						args["_reviewed"] = request["reviewed"]
 					reply["result"] = linux.execute(name, args, reply, request["follow"])
 				respond(reply)
 			except Exception as error:
