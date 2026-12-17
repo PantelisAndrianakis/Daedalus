@@ -37,4 +37,6 @@ def run(path: Path, args: dict, stop: threading.Event, snapshots: dict[Path, byt
 	if key not in win32gui.GetWindowText(hwnd).casefold():
 		raise ValueError("The window title changed. Repeat the command.")
 	grant.activate(target, stop)
+	if "_followWindow" in args:
+		args["_followWindow"].update(target)
 	return "Switched windows."

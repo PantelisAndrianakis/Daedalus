@@ -37,4 +37,9 @@ def run(path: Path, args: dict, stop: threading.Event, snapshots: dict[Path, byt
 			grant.window(args, stop, True)
 			if not auto.SendUnicodeChar(chr(unit)):
 				raise ValueError("Windows blocked text input.")
+
+			# Notepad can repeat the last Unicode packet when dictation outruns its input queue.
+			if dictation and not 0xD800 <= unit <= 0xDBFF:
+				if stop.wait(0.04):
+					grant.check(stop)
 	return f"Sent {len(text)} characters."

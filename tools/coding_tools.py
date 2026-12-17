@@ -578,6 +578,8 @@ def _execute(call: dict, approve: Callable[[str, str], bool], stop: threading.Ev
 	if name in DESKTOP:
 		grant.check(stop)
 		args["_desktop"] = grant
+		if name in ("open_application", "switch_window") and "followWindow" in services:
+			args["_followWindow"] = services["followWindow"]
 		if name == "screenshot":
 			args["_vision"] = services.get("read_image")
 

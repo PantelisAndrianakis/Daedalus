@@ -8,8 +8,14 @@ PARAMETERS: dict = {
 }
 
 def run(path: Path, args: dict, stop: threading.Event, snapshots: dict[Path, bytes]) -> str:
+	import ctypes
+	import time
+	import psutil
 	import pythoncom
+	import win32api
+	import win32con
 	from win32com.client import Dispatch
+	from .._desktop import windows
 
 	grant = args["_desktop"]
 	if grant.target:
@@ -34,8 +40,56 @@ def run(path: Path, args: dict, stop: threading.Event, snapshots: dict[Path, byt
 		if match is None:
 			raise ValueError("No matching app. Use the installed name from the Start menu.")
 		label: str = match.Name
+		if "_followWindow" in args:
+			appId: str = match.ExtendedProperty("System.AppUserModel.ID") or ""
+			executable: str = match.ExtendedProperty("System.Link.TargetParsingPath") or ""
+			before: dict[str, str] = windows()
 		grant.check(stop)
 		match.InvokeVerb()
-		return f"Requested launch of {label}."
 	finally:
 		pythoncom.CoUninitialize()
+
+	if "_followWindow" not in args:
+		return f"Requested launch of {label}."
+
+	# Titles alone cannot distinguish the launched application from an unrelated document.
+	deadline: float = time.monotonic() + 8
+	previous: str = ""
+	while time.monotonic() < deadline:
+		stop.wait(0.1)
+		grant.check(stop)
+		candidate: str = ""
+		for window in windows():
+			if window in before:
+				continue
+			pid: int = int(window.split(":")[0])
+			try:
+				if "!" in appId:
+					handle = win32api.OpenProcess(win32con.PROCESS_QUERY_LIMITED_INFORMATION, False, pid)
+					try:
+						buffer: ctypes.Array = ctypes.create_unicode_buffer(256)
+						size: ctypes.c_ulong = ctypes.c_ulong(len(buffer))
+						result: int = ctypes.windll.kernel32.GetApplicationUserModelId(ctypes.c_void_p(int(handle)), ctypes.byref(size), buffer)
+						if result or buffer.value != appId:
+							continue
+					finally:
+						handle.Close()
+				elif not executable or Path(psutil.Process(pid).exe()) != Path(executable):
+					continue
+			except (win32api.error, psutil.Error):
+				continue
+			if candidate:
+				raise ValueError("Multiple matching windows opened. Remaining commands stopped.")
+			candidate = window
+
+		if not candidate or candidate != previous:
+			previous = candidate
+			continue
+
+		target: dict = {"window": candidate}
+		grant.activate(target, stop)
+		stop.wait(0.25)
+		grant.window(target, stop, True)
+		args["_followWindow"].update(target)
+		return f"Opened {label}."
+	raise ValueError(f"Requested launch of {label}, but no new matching window took focus. Remaining commands stopped.")

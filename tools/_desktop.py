@@ -32,6 +32,31 @@ def policy(grant: "Grant | None") -> str:
 
 FULL_COMMANDS: set[str] = {"open_application", "switch_window"}
 
+def localCommands(text: str, window: str | None) -> list[dict]:
+	calls: list[dict] = []
+	start: int = 0
+	if window is not None:
+		for separator in re.finditer(r'"[^"]*"|“[^”]*”|,?\s+(and then|then|and)\s+(?=(?:open|launch|switch to|click|type|point to|label|scroll up|scroll down|show controls|take a screenshot|screenshot)\b)', text, re.IGNORECASE):
+			if not separator[1]:
+				continue
+			part: str = text[start:separator.start()].strip()
+			if part.casefold().startswith("type ") and separator[1].casefold() == "and":
+				continue
+			call: dict | None = localCommand(part, window)
+			if not call:
+				if not calls:
+					return []
+				raise ValueError("Unrecognized step. No commands ran.")
+			calls.append(call)
+			start = separator.end()
+
+	last: dict | None = localCommand(text[start:], window)
+	if last:
+		calls.append(last)
+	elif calls:
+		raise ValueError("Incomplete final command. No commands ran.")
+	return calls
+
 def localCommand(text: str, window: str | None = None) -> dict | None:
 	command: str = text.rstrip(".!?").strip()
 	key: str = command.casefold()

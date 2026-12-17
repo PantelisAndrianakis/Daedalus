@@ -58,6 +58,7 @@ Ctrl+Alt+F12 revokes Desktop Control
 With one window approved, type or say scroll up, scroll down, screenshot, show controls or point to Save. Replace Save with a visible control name.
 Turn on the speaker and say "click Save" or "type Hello there" to enter text in a focused field. Dictation preserves punctuation and does not press Enter.
 With Full control, say "open Notepad" or "switch to Calculator". Other voice shortcuts target the window active when speech starts.
+Chain commands with "and" or "then", for example "open Notepad and type Hello World". After dictation, use "then" before the next command. An app must open a new window for the next action to use it.
 
 While a reply runs
 A message you send waits above the box. Send now stops the reply and sends it, Edit moves it back into the box, ✕ drops it.
@@ -1645,19 +1646,20 @@ class Composer:
 		if self.chatBusy or self.pendingSend or self.readingDrop or (not text and not self.pendingImages and not self.pendingDocuments):
 			return
 		if local and self.desktop and (self.desktop.target or voiceWindow is not None) and not self.planning and not self.goalArmed and not self.pendingImages and not self.pendingDocuments:
-			desktopCall: dict | None = _desktop.localCommand(text, voiceWindow)
-			if desktopCall:
-				if desktopCall["name"] in _desktop.FULL_COMMANDS:
-					if self.desktop.target:
-						self.input.delete("1.0", "end")
-						self.showChatStatus("Opening apps and switching windows require Desktop Full control.", transient=True)
-						return
-				elif not self.desktop.target and not voiceWindow:
-					self.input.delete("1.0", "end")
-					self.showChatStatus("Focus an app outside Daedalus and repeat the voice command.", transient=True)
-					return
+			try:
+				desktopCalls: list[dict] = _desktop.localCommands(text, voiceWindow)
+				for call in desktopCalls:
+					if self.desktop.target and call["name"] in _desktop.FULL_COMMANDS:
+						raise ValueError("Opening apps and switching windows require Desktop Full control.")
+				if desktopCalls and not self.desktop.target and not voiceWindow and desktopCalls[0]["name"] not in _desktop.FULL_COMMANDS:
+					raise ValueError("Focus an app outside Daedalus and repeat the voice command.")
+			except ValueError as error:
+				self.input.delete("1.0", "end")
+				self.showChatStatus(str(error), transient=True)
+				return
 
-				self.submitDraft(text, desktopCall)
+			if desktopCalls:
+				self.submitDraft(text, desktopCalls)
 				return
 
 		if not _plugin_turn.direct(text) and self.chatModel.get() == LOCAL_MODEL:
@@ -1748,7 +1750,7 @@ class Composer:
 		if not draft.strip() and not self.pendingImages and not self.pendingDocuments:
 			self.send(local=False)
 
-	def submitDraft(self, text: str, desktopCall: dict | None = None) -> None:
+	def submitDraft(self, text: str, desktopCalls: list[dict] | None = None) -> None:
 		if self.goalArmed:
 			if not text:
 				self.showChatStatus("Describe the goal before sending.")
@@ -1779,7 +1781,7 @@ class Composer:
 		self.historyIndex = None
 		self.historyDraft = ""
 		self.input.delete("1.0", "end")
-		self.generate(desktopCall=desktopCall)
+		self.generate(desktopCalls=desktopCalls)
 
 	def regenerate(self) -> None:
 		messages: list[dict] = self.current["messages"]
