@@ -1875,15 +1875,15 @@ class Composer:
 		options: list[str] = ["One window", "Full control"]
 		x: int = self.desktopButton.winfo_rootx()
 		y: int = self.desktopButton.winfo_rooty()
-		host: bool = False
+		host: bool | None = False
 		if not IS_WINDOWS:
 			from tools import _desktop_link
 			if os.environ.get("WSL_DISTRO_NAME"):
-				platform: int | None = self.popup(x, y, ["Linux apps", "Windows host apps"])
+				platform: int | None = self.popup(x, y, ["Automatic · Full control of Linux and Windows", "Linux apps only", "Windows host apps only"])
 				if platform is None:
 					return
-				host = platform == 1
-		scope: int | None = self.popup(x, y, options)
+				host = None if platform == 0 else platform == 2
+		scope: int | None = 1 if host is None else self.popup(x, y, options)
 		if scope is None:
 			return
 
@@ -1905,11 +1905,14 @@ class Composer:
 			description = lang.tr("Allow this chat to inspect and operate {0} ({1})? Ask first and Autonomous still apply.").format(windows[target], target)
 
 		description += "\n\nWindow titles, accessible text and results go to the selected model. Desktop screenshots require confirmation unless both Full control and Autonomous are enabled. "
-		if IS_WINDOWS or host:
+		if host is None:
+			description = "Automatic switching between Linux and Windows host apps\n\n" + description
+			description += "Click Desktop, press Ctrl+Shift+F12 in Daedalus or press Ctrl+Alt+F12 on Windows to revoke both desktops. "
+		elif IS_WINDOWS or host:
 			description += "Press Ctrl+Alt+F12 or click the Desktop button to revoke access. "
 		else:
 			description += "Click Desktop or press Ctrl+Shift+F12 in Daedalus to revoke access. "
-		if not IS_WINDOWS:
+		if not IS_WINDOWS and host is not None:
 			description = ("Windows host apps\n\n" if host else "Linux apps\n\n") + description
 		if target:
 			description += "Switching chats or models revokes this window grant."
@@ -1924,7 +1927,7 @@ class Composer:
 		if self.desktop and IS_WINDOWS:
 			self.storeControl("desktop_full", not target)
 
-	def enableDesktop(self, target: str, host: bool = False) -> None:
+	def enableDesktop(self, target: str, host: bool | None = False) -> None:
 		def emergency(grant: _desktop.Grant) -> None:
 			if self.desktop is grant:
 				self.stopEvent.set()
@@ -1935,13 +1938,18 @@ class Composer:
 				self.desktop = _desktop.Grant(self.current["id"], target, emergency)
 			else:
 				from tools import _desktop_link
-				self.desktop = _desktop_link.LinkedGrant(self.current["id"], target, emergency, host)
+				if host is None and not target:
+					self.desktop = _desktop_link.AutomaticGrant(self.current["id"], emergency)
+				else:
+					self.desktop = _desktop_link.LinkedGrant(self.current["id"], target, emergency, bool(host))
 		except (ValueError, OSError, subprocess.SubprocessError) as error:
 			self.prompt("Desktop Control", str(error))
 			return
 		_logs.record("desktop", "One window enabled" if target else "Full control enabled")
 		self.desktopButton.configure(text="Desktop: One window" if target else "Desktop: Full control")
-		if not IS_WINDOWS:
+		if host is None and not target:
+			self.desktopButton.configure(text="Linux + Windows · Full control")
+		elif not IS_WINDOWS:
 			self.desktopButton.configure(text=("Windows" if host else "Linux") + (" · One window" if target else " · Full control"))
 
 	def togglePermissions(self) -> None:

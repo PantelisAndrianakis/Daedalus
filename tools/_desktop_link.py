@@ -39,13 +39,15 @@ def windows(host: bool) -> dict[str, str]:
 	return exchange(result)["windows"]
 
 class LinkedGrant(_desktop.Grant):
-	def __init__(self, session: str, target: str, emergency: Callable, host: bool):
+	automatic: bool = False
+
+	def __init__(self, session: str, target: str, emergency: Callable, host: bool, revoked: threading.Event | None = None):
 		self.session: str = session
 		self.target: str = target
 		self.host: bool = host
 		self._emergency: Callable = emergency
 		self.used: float = float("-inf")
-		self.revoked: threading.Event = threading.Event()
+		self.revoked: threading.Event = revoked if revoked is not None else threading.Event()
 		self._lock: threading.Lock = threading.Lock()
 		self._replies: queue.Queue = queue.Queue()
 		self._process: subprocess.Popen = subprocess.Popen(command(host) + ["serve", str(os.getpid()), target or "-"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, encoding="utf-8", bufsize=1)
@@ -90,6 +92,8 @@ class LinkedGrant(_desktop.Grant):
 		try:
 			if self.revoked.is_set():
 				raise ValueError("Desktop Control stopped.")
+			if stop is not None:
+				self.check(stop)
 			self._process.stdin.write(json.dumps(data) + "\n")
 			deadline: float = time.monotonic() + (2 if stop is None else 120)
 			while True:
@@ -140,6 +144,126 @@ class LinkedGrant(_desktop.Grant):
 				result += "\n" + args["_vision"](question, reply["png"])
 		return result
 
+class AutomaticGrant(LinkedGrant):
+	"""Use one explicit Full control grant with a shared stop signal for both helpers."""
+	automatic: bool = True
+
+	def __init__(self, session: str, emergency: Callable):
+		super().__init__(session, "", emergency, True)
+		try:
+			self.linux: LinkedGrant = LinkedGrant(session, "", lambda unused: emergency(self), False, self.revoked)
+			if self.revoked.is_set():
+				raise ValueError("Desktop helper stopped during startup.")
+		except Exception:
+			self.revoked.set()
+			raise
+
+	def proxy(self, title: str, proxies: dict) -> str:
+		suffix: str = " (" + os.environ["WSL_DISTRO_NAME"] + ")"
+		matches: list[str] = [key for key, label in proxies.items() if label.removeprefix("[WARN:COPY MODE] ") in (title, title + suffix)]
+		if len(matches) > 1:
+			raise ValueError("Multiple WSL windows have this title.")
+		return next(iter(matches), "")
+
+	def activeWindow(self) -> str:
+		try:
+			host: dict = self.request({"op": "inventory"})
+			key: str = host["active"]
+			if key in host["windows"]:
+				return key
+			if key in host["proxies"]:
+				linux: dict = self.linux.request({"op": "inventory"})
+				active: str = linux["active"]
+				title: str = linux["windows"].get(active, "")
+				if title and self.proxy(title, host["proxies"]) == key:
+					return active
+		except (ValueError, OSError, coding_tools.Cancelled):
+			pass
+		return ""
+
+	def browser(self, window: str) -> bool:
+		if "@" in window:
+			return self.linux.browser(window)
+		return super().browser(window)
+
+	def execute(self, name: str, args: dict, stop: threading.Event) -> str:
+		self.check(stop)
+		if name not in ("list_windows", "switch_window", "open_application"):
+			if "@" in args.get("window", ""):
+				return self.linux.execute(name, args, stop)
+			return super().execute(name, args, stop)
+
+		field: str = "app" if name == "open_application" else "title"
+		query: str = args.get(field, "").strip()
+		platform: str = ""
+		prefix, _, rest = query.partition(" ")
+		if rest and prefix.casefold() in ("windows", "linux"):
+			platform = prefix.casefold()
+		if name != "list_windows" and not query:
+			raise ValueError("Name an application or window.")
+		if name == "open_application":
+			probe: dict = {"op": "application", "app": query.casefold()}
+			if platform:
+				# Windows Terminal and similar menu entries include the platform in their name.
+				backend: LinkedGrant = self.linux if platform == "linux" else self
+				if not backend.request(probe, stop)["rank"]:
+					query = rest.strip()
+			else:
+				windowsRank: int = self.request(probe, stop)["rank"]
+				linuxRank: int = self.linux.request(probe, stop)["rank"]
+				if windowsRank == linuxRank:
+					if not windowsRank:
+						raise ValueError("No installed app matched on either desktop.")
+					raise ValueError("Both desktops match. Say open Windows or open Linux before the app name.")
+				platform = "windows" if windowsRank > linuxRank else "linux"
+			params: dict = args | {"app": query}
+			if platform == "linux":
+				return self.linux.execute(name, params, stop)
+			return super().execute(name, params, stop)
+
+		host: dict = self.request({"op": "inventory"}, stop)
+		linux: dict = self.linux.request({"op": "inventory"}, stop)
+		items: dict = host["windows"] | linux["windows"]
+		if name == "list_windows":
+			return json.dumps(items, ensure_ascii=False)
+		if platform:
+			items = linux["windows"] if platform == "linux" else host["windows"]
+			if not any(title.casefold() == query.casefold() for title in items.values()):
+				query = rest.strip()
+		needle: str = query.casefold()
+		exact: list[str] = [key for key, title in items.items() if title.casefold() == needle]
+		matches: list[str] = exact or [key for key, title in items.items() if needle in title.casefold()]
+		if not matches:
+			raise ValueError("No open window matches that title.")
+		if len(matches) != 1:
+			raise ValueError("Several windows match. Specify Linux or Windows and a unique title.")
+
+		key: str = matches[0]
+		focus: dict = {"op": "focus", "window": key, "title": items[key]}
+		if key in linux["windows"]:
+			proxy: str = self.proxy(items[key], host["proxies"])
+			if proxy and proxy != host["active"]:
+				self.request({"op": "focus", "window": proxy, "title": host["proxies"][proxy]}, stop)
+			self.linux.request(focus, stop)
+			if proxy:
+				if self.request({"op": "active"}, stop)["window"] != proxy:
+					raise ValueError("WSLg focus changed. Remaining commands stopped.")
+		else:
+			try:
+				self.request(focus, stop)
+			except ValueError:
+				# WSLg can immediately reclaim focus from Windows. Retry only activation, before sending input.
+				if host["active"] not in host["proxies"]:
+					raise
+				stop.wait(0.15)
+				if self.request({"op": "active"}, stop)["window"] != host["active"]:
+					raise
+				self.request(focus, stop)
+		self.check(stop)
+		if "_followWindow" in args:
+			args["_followWindow"]["window"] = key
+		return "Switched windows."
+
 def respond(data: dict) -> None:
 	print(json.dumps(data), flush=True)
 
@@ -181,6 +305,51 @@ def serve() -> None:
 
 			try:
 				name: str = request["op"]
+				if name in ("inventory", "focus", "application"):
+					if target:
+						raise ValueError("Automatic switching requires Full control.")
+					if name == "inventory":
+						items: dict = _desktop.windows() if host else linux.windows()
+						proxies: dict = {}
+						if host:
+							import win32gui
+							for key in list(items):
+								if win32gui.GetClassName(int(key.split(":")[-1])) == "RAIL_WINDOW":
+									proxies[key] = items.pop(key)
+						respond({"windows": items, "proxies": proxies, "active": _desktop.activeWindow() if host else linux.activeWindow()})
+					elif name == "focus":
+						key: str = request["window"]
+						if host:
+							hwnd: int = grant.window({"window": key}, stop)
+							if _desktop.win32gui.GetWindowText(hwnd) != request["title"]:
+								raise ValueError("Window title changed. Repeat the command.")
+							grant.activate({"window": key}, stop)
+						else:
+							if linux.window(key).property("Name") != request["title"]:
+								raise ValueError("Window title changed. Repeat the command.")
+							linux.activate(key)
+						respond({"window": key})
+					else:
+						app: str = request["app"]
+						if host:
+							import pythoncom
+							from win32com.client import Dispatch
+							alias: str = {"chrome": "google chrome", "edge": "microsoft edge", "explorer": "file explorer", "note pad": "notepad"}.get(app, app)
+							pythoncom.CoInitialize()
+							try:
+								folder = Dispatch("Shell.Application").NameSpace("shell:AppsFolder")
+								rank: int = 0
+								for item in folder.Items():
+									grant.check(stop)
+									if item.Name.casefold() == alias and not item.IsFolder:
+										rank = 2 if alias == app else 1
+										break
+							finally:
+								pythoncom.CoUninitialize()
+						else:
+							rank, _ = linux.applications(app)
+						respond({"rank": rank})
+					continue
 				if name == "active":
 					respond({"window": _desktop.activeWindow() if host else linux.activeWindow()})
 					continue

@@ -1,6 +1,10 @@
 # Linux desktop and voice control
 
-Run Daedalus inside the graphical session you want to control. In WSL, **Desktop** offers **Linux apps** and **Windows host apps**. Choose one for each grant. Click **Desktop** to revoke it before changing desktops. Linux grants end when you change chats or exit.
+Run Daedalus inside the graphical session you want to control. In WSL, choose **Desktop** and approve **Automatic · Full control of Linux and Windows** once for the chat. Both helpers must be available. Click **Desktop** to revoke both together. Linux grants end when you change chats or exit.
+
+Try “switch to Kate then type Hello then switch to Notepad then type World” with both editors open and empty. Each switch or launch sets the target for the following steps. An exact title takes priority over a partial match. An installed app name takes priority over a Linux substitute such as Kate for Notepad. If both desktops match, say “switch to Windows Notes” or “open Linux Firefox” to specify the desktop. A failed step stops the chain.
+
+Choose **Linux apps only** or **Windows host apps only** to restrict access to one desktop. Both offer **One window** and **Full control**.
 
 **One window** limits actions to the chosen window. **Full control** also permits launching apps and switching windows. Voice commands use the active window when speech starts. A chain that opens an app needs a newly focused window whose process matches the launch. A launcher wrapper or a reused window can prevent that match. In that case focus the app and repeat only the remaining command.
 
@@ -19,6 +23,6 @@ Linux apps must expose controls through the AT-SPI accessibility bus. For Qt app
 
 Open an empty text editor. From the project directory run `python3 -I -B tools/_desktop_link.py list $$`. Check that the editor appears in the window list.
 
-Enable **Desktop**, choose **Linux apps** in WSL and select **One window** with that editor. Click the speaker once, focus the empty editor field and say “type Hello then select all then type Offline”. Check that only “Offline” remains. Click the speaker again to stop listening and speaking.
+Enable **Desktop**, choose **Linux apps only** in WSL and select **One window** with that editor. Click the speaker once, focus the empty editor field and say “type Hello then select all then type Offline”. Check that only “Offline” remains. Click the speaker again to stop listening and speaking.
 
 Click **Desktop** to revoke control. Ctrl+Shift+F12 also revokes control in Daedalus on Linux and globally in X11 mode. For Windows host control the Windows emergency shortcut is Ctrl+Alt+F12.

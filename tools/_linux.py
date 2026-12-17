@@ -237,17 +237,20 @@ class Desktop:
 			return
 		raise ValueError("Focus an editable field outside password controls.")
 
-	def launch(self, args: dict, reply: dict, follow: bool) -> str:
+	def applications(self, key: str) -> tuple[int, list]:
 		aliases: dict = {"notepad": ("kate", "kwrite", "text editor", "mousepad"), "calculator": ("kcalc", "calculator", "gnome calculator"), "file explorer": ("dolphin", "files"), "chrome": ("google chrome", "chromium", "chromium web browser", "brave", "firefox", "firefox web browser"), "edge": ("microsoft edge",)}
-		key: str = args["app"].strip().casefold()
 		apps: list = Gio.AppInfo.get_all()
 		for choice in (key, *aliases.get(key, ())):
 			matches: list = []
 			for app in apps:
-				if app.should_show() and choice in (app.get_name().casefold(), app.get_display_name().casefold(), Path(app.get_executable()).name.casefold()):
+				if app.should_show() and choice in (app.get_name().casefold(), app.get_display_name().casefold(), Path(app.get_executable() or "").name.casefold()):
 					matches.append(app)
 			if matches:
-				break
+				return (2 if choice == key else 1), matches
+		return 0, []
+
+	def launch(self, args: dict, reply: dict, follow: bool) -> str:
+		_, matches = self.applications(args["app"].strip().casefold())
 		if len(matches) != 1:
 			raise ValueError("Choose one installed application by its exact menu name.")
 		app = matches[0]
