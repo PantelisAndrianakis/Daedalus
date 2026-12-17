@@ -56,6 +56,7 @@ Ctrl+F or the magnifier finds text in the open chat
 Ctrl+Alt+F12 revokes Desktop Control
 
 With one window approved, type or say scroll up, scroll down, screenshot, show controls or point to Save. Replace Save with a visible control name.
+With Full control, turn on the speaker and focus the app before speaking. Each voice command targets the window active when speech starts.
 
 While a reply runs
 A message you send waits above the box. Send now stops the reply and sends it, Edit moves it back into the box, ✕ drops it.
@@ -153,7 +154,8 @@ class Composer:
 		if turn is None:
 			turn = voice.VoiceTurn()
 			self.talkTurn = turn
-			threading.Thread(target=turn.listen, daemon=True).start()
+			activeWindow: Callable[[], str] | None = _desktop.activeWindow if _desktop.fullAccess(self.desktop, self.current["id"]) else None
+			threading.Thread(target=turn.listen, args=(activeWindow,), daemon=True).start()
 		elif turn.done.is_set():
 			self.talkTurn = None
 			if turn.error:
@@ -167,7 +169,7 @@ class Composer:
 				return
 			if text:
 				self.input.insert("1.0", text)
-				self.send()
+				self.send(voiceWindow=turn.window)
 				self.talkPending = self.pendingSend
 			self.talkTimer = self.root.after(100, self.pollTalk)
 			return
@@ -1621,7 +1623,7 @@ class Composer:
 	def sendDraft(self) -> tuple:
 		return (self.current["id"], self.input.get("1.0", "end-1c"), tuple(self.pendingImages), tuple(self.pendingDocuments), self.chatModel.get(), self.modelFile.get(), self.goalArmed, self.autonomous, self.desktop)
 
-	def send(self, local: bool = True) -> None:
+	def send(self, local: bool = True, voiceWindow: str | None = None) -> None:
 		text: str = self.input.get("1.0", "end").strip()
 		if text.lower() == "/help":
 			self.input.delete("1.0", "end")
@@ -1641,9 +1643,14 @@ class Composer:
 			return
 		if self.chatBusy or self.pendingSend or self.readingDrop or (not text and not self.pendingImages and not self.pendingDocuments):
 			return
-		if local and self.desktop and self.desktop.target and not self.planning and not self.goalArmed and not self.pendingImages and not self.pendingDocuments:
-			desktopCall: dict | None = _desktop.localCommand(text)
+		if local and self.desktop and (self.desktop.target or voiceWindow is not None) and not self.planning and not self.goalArmed and not self.pendingImages and not self.pendingDocuments:
+			desktopCall: dict | None = _desktop.localCommand(text, voiceWindow)
 			if desktopCall:
+				if not self.desktop.target and not voiceWindow:
+					self.input.delete("1.0", "end")
+					self.showChatStatus("Focus an app outside Daedalus and repeat the voice command.", transient=True)
+					return
+
 				self.submitDraft(text, desktopCall)
 				return
 

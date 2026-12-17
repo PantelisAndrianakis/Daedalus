@@ -129,8 +129,9 @@ class VoiceTurn:
 		self.text: str = ""
 		self.error: str = ""
 		self.status: str = "Starting"
+		self.window: str | None = None
 
-	def listen(self) -> None:
+	def listen(self, activeWindow: Callable[[], str] | None = None) -> None:
 		try:
 			import numpy as np
 			import sounddevice as audio
@@ -153,6 +154,9 @@ class VoiceTurn:
 					if level > max(0.006, noise * 3):
 						voiced += 1
 						quiet = 0
+						# Pin the target once, before transcription or approval can change focus.
+						if voiced == 3 and activeWindow is not None:
+							self.window = activeWindow()
 					else:
 						quiet += 1
 						if not voiced:
