@@ -309,12 +309,26 @@ class Grant:
 		if win32gui.IsIconic(hwnd):
 			win32gui.ShowWindow(hwnd, 9)
 
-		if win32gui.GetForegroundWindow() != hwnd:
+		foreground: int = win32gui.GetForegroundWindow()
+		if foreground != hwnd:
 			try:
 				win32gui.SetForegroundWindow(hwnd)
 			except win32gui.error as error:
-				self.check(stop)
-				raise ValueError("Windows refused focus. Bring the approved window to the foreground and retry.") from error
+				# Windows can deny foreground activation to the WSL helper even when UI Automation can focus the window.
+				import uiautomation as auto
+				from comtypes import COMError
+
+				refused: str = "Windows refused focus. Bring the approved window to the foreground and retry."
+				try:
+					with auto.UIAutomationInitializerInThread():
+						control: Any = auto.ControlFromHandle(hwnd)
+						self.window(args, stop)
+						if win32gui.GetForegroundWindow() == foreground:
+							if control is None or not control.SetFocus():
+								raise ValueError(refused) from error
+				except COMError as failure:
+					raise ValueError(refused) from failure
+
 			stop.wait(0.12)
 		return self.window(args, stop, True)
 
