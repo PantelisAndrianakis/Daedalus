@@ -13,9 +13,10 @@ from pathlib import Path
 from typing import Any
 
 import dbus
-from gi.repository import Gio
+from gi.repository import Gio, GLib
 
 from tools._linux_input import Input
+from tools._phrases import FOLDERS
 
 PREFIX: str = "org.a11y.atspi."
 ACCESS: str = PREFIX + "Accessible"
@@ -250,13 +251,22 @@ class Desktop:
 		return 0, []
 
 	def launch(self, args: dict, reply: dict, follow: bool) -> str:
-		_, matches = self.applications(args["app"].strip().casefold())
-		if len(matches) != 1:
-			raise ValueError("Choose one installed application by its exact menu name.")
-		app = matches[0]
+		key: str = args["app"].strip().casefold()
+		files: list = []
+		if key in FOLDERS:
+			directory: str = GLib.get_user_special_dir(getattr(GLib.UserDirectory, "DIRECTORY_" + FOLDERS[key])) or str(Path.home() / key.title())
+			app = Gio.AppInfo.get_default_for_type("inode/directory", False)
+			if not app or not Path(directory).is_dir():
+				raise ValueError("The folder or default Linux file manager is unavailable.")
+			files.append(Gio.File.new_for_path(directory))
+		else:
+			_, matches = self.applications(key)
+			if len(matches) != 1:
+				raise ValueError("Choose one installed application by its exact menu name.")
+			app = matches[0]
 		before: dict = self.windows()
 		self.check()
-		if not app.launch([], None):
+		if not app.launch(files, None):
 			raise ValueError("The desktop could not launch this app.")
 		if not follow:
 			return f"Requested launch of {app.get_name()}."
@@ -302,6 +312,9 @@ class Desktop:
 
 		key: str = args.get("window", self.target)
 		self.frame = self.window(key)
+		if name == "inspect_window" and args.get("numbers"):
+			from tools._numbers import numbered
+			return numbered(self, args, self.stop, key)
 		if name == "inspect_window":
 			offset: int = args.get("offset", 0)
 			if offset < 0:
@@ -380,7 +393,10 @@ class Desktop:
 		if name not in ("point_to", "click", "scroll"):
 			raise ValueError("Unsupported Linux action.")
 		control: Node | None = None
-		if "name" in args or "id" in args or "button" in args:
+		if name == "click" and "number" in args:
+			from tools._numbers import numbered
+			control = numbered(self, args, self.stop, key)
+		elif "name" in args or "id" in args or "button" in args:
 			found = self.match(args)
 			if not found:
 				raise ValueError("No matching visible control.")
@@ -388,6 +404,9 @@ class Desktop:
 			args.update(x=details["x"], y=details["y"])
 
 		left, top, width, height = self.frame.rect()
+		if name == "click" and args.get("double") and "x" not in args and "y" not in args and not self.input.wayland:
+			_, pointerX, pointerY = self.input.position(self.input.focused(self.pid))
+			args.update(x=pointerX - left, y=pointerY - top)
 		x: int = args.get("x", width // 2 if name == "scroll" else -1)
 		y: int = args.get("y", height // 2 if name == "scroll" else -1)
 		if not (0 <= x < width and 0 <= y < height):

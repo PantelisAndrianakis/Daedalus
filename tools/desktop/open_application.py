@@ -17,6 +17,7 @@ def run(path: Path, args: dict, stop: threading.Event, snapshots: dict[Path, byt
 	import win32con
 	from win32com.client import Dispatch
 	from .._desktop import windows
+	from .._phrases import FOLDERS
 
 	grant = args["_desktop"]
 	if grant.target:
@@ -28,7 +29,32 @@ def run(path: Path, args: dict, stop: threading.Event, snapshots: dict[Path, byt
 	key = aliases.get(key, key)
 	pythoncom.CoInitialize()
 	try:
-		folder = Dispatch("Shell.Application").NameSpace("shell:AppsFolder")
+		shell = Dispatch("Shell.Application")
+		if key in FOLDERS:
+			folders: dict = {"downloads": "shell:Downloads", "documents": 5, "desktop": 16, "pictures": 39, "music": 13, "videos": 14}
+			location = shell.NameSpace(folders[key])
+			if location is None:
+				raise ValueError("Windows could not find that folder.")
+			pathName: str = location.Self.Path
+			grant.check(stop)
+			shell.Explore(pathName)
+			if "_followWindow" not in args:
+				return f"Opened {key}."
+			for _ in range(30):
+				stop.wait(0.15)
+				grant.check(stop)
+				for view in shell.Windows():
+					if Path(view.FullName).name.casefold() != "explorer.exe":
+						continue
+					if Path(view.Document.Folder.Self.Path) != Path(pathName):
+						continue
+					for window in windows():
+						if int(window.split(":")[-1]) == view.HWND:
+							grant.window({"window": window}, stop, True)
+							args["_followWindow"]["window"] = window
+							return f"Opened {key}."
+			raise ValueError("The folder opened without a verified foreground window. Remaining commands stopped.")
+		folder = shell.NameSpace("shell:AppsFolder")
 		match = None
 		for item in folder.Items():
 			grant.check(stop)

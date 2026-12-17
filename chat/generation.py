@@ -299,6 +299,8 @@ def streamChat(messages: list[dict], stopEvent: threading.Event, onDelta: Callab
 		timings: dict = {}
 		offered: set[str] = coding_tools.offered(active, desktop)
 		payload: dict = {"messages": messages, "stream": True, "tools": [tool for tool in coding_tools.TOOLS if tool["function"]["name"] in offered], "parallel_tool_calls": parallel}
+		if not turn and not api and services.get("voiceView"):
+			payload["messages"] = services.pop("voiceView").attach(messages, session)
 		if api:
 			# parallel_tool_calls is a llama.cpp field; the usage count has to be asked for.
 			del payload["parallel_tool_calls"]
@@ -499,6 +501,8 @@ class ChatGeneration:
 		"""Stream a reply to the current conversation in a worker thread."""
 		_logs.record("daedalus", "Chat generation started")
 		voice.hush()
+		self.speechOffset = 0
+		self.speechTail = ""
 		self.chatBusy = True
 		self.chatStarted = time.monotonic()
 		self.liveChars = 0
@@ -527,6 +531,8 @@ class ChatGeneration:
 		usage: Usage = Usage()
 		runtime: dict = {"sandbox": bool(self.settings.get("sandbox_shell")), "usage": usage, "team": team, "tool_caps": getattr(self, "toolCapabilities", {}).copy(), "local_roles": model == LOCAL_MODEL and self.settings.get("local_roles", True)}
 		reviewLock: threading.Lock = threading.Lock()
+		if model == LOCAL_MODEL and not desktopCalls and self.liveView and self.liveView.stop.is_set() and self.liveView.desktop is desktop:
+			runtime["voiceView"] = self.liveView
 		autonomous: bool = self.autonomous
 		planning: bool = self.planning
 		runtime["planning"] = planning
@@ -698,6 +704,7 @@ class ChatGeneration:
 					if not desktop:
 						raise ValueError("Desktop Control is off.")
 					runtime["desktop"] = desktop
+					desktop.recent = None
 					target: dict = {}
 					total: int = len(desktopCalls)
 					for index, step in enumerate(desktopCalls):
@@ -719,6 +726,10 @@ class ChatGeneration:
 							raise ValueError("No verified window for the next step.")
 						if output.startswith("Action already attempted."):
 							break
+					else:
+						if name in ("point_to", "scroll", "press_key"):
+							window: str = json.loads(step["arguments"]).get("window", desktop.target)
+							desktop.recent = (window, time.monotonic() + 15, step.copy())
 
 					self.events.put(("chat_done", (session, {}, time.monotonic() - started, "", usage.totals())))
 					return
@@ -1065,6 +1076,9 @@ class ChatGeneration:
 			self.events.put(("chat_done", (conversationId, {}, time.monotonic() - started, error, usage.totals())))
 
 	def stopGenerating(self) -> None:
+		if self.talkDraft is not None:
+			voice.hush()
+			self.speechTail = ""
 		if self.pendingSend:
 			self.pendingSend = None
 			self.drawAction(self.actionHighlighted)
@@ -1253,7 +1267,10 @@ class ChatGeneration:
 			readAloud = conversation is self.current and conversation["id"] == self.talkDraft[0]
 		if readAloud and not value[3] and not self.stopEvent.is_set() and reply["content"]:
 			try:
-				voice.speak(reply["content"], self.settings["speak_voice"])
+				if self.talkDraft is not None and self.speechOffset:
+					self.speechTail = reply["content"][self.speechOffset:]
+				else:
+					voice.speak(reply["content"], self.settings["speak_voice"])
 			except (OSError, ValueError) as error:
 				_logs.record("daedalus", "Cannot read the reply aloud", error)
 		if not value[3] and not self.stopEvent.is_set() and reply["content"].strip() and len(conversation["messages"]) > 1 and self.proc and self.proc.poll() is None:

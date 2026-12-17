@@ -14,7 +14,7 @@ from typing import Callable
 if __name__ == "__main__":
 	sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from tools import _desktop, coding_tools
+from tools import _desktop, _phrases, coding_tools
 
 def command(host: bool) -> list[str]:
 	script: str = str(Path(__file__).resolve())
@@ -130,7 +130,7 @@ class LinkedGrant(_desktop.Grant):
 		self.check(stop)
 		params: dict = {key: value for key, value in args.items() if not key.startswith("_")}
 		question: str = params.pop("question", "") if name == "screenshot" else ""
-		reply: dict = self.request({"op": name, "args": params, "follow": "_followWindow" in args}, stop)
+		reply: dict = self.request({"op": name, "args": params, "follow": "_followWindow" in args, "tolerance": self.tolerance}, stop)
 		self.check(stop)
 		if "_followWindow" in args:
 			args["_followWindow"].update(reply["follow"])
@@ -190,6 +190,7 @@ class AutomaticGrant(LinkedGrant):
 		self.check(stop)
 		if name not in ("list_windows", "switch_window", "open_application"):
 			if "@" in args.get("window", ""):
+				self.linux.tolerance = self.tolerance
 				return self.linux.execute(name, args, stop)
 			return super().execute(name, args, stop)
 
@@ -203,7 +204,11 @@ class AutomaticGrant(LinkedGrant):
 			raise ValueError("Name an application or window.")
 		if name == "open_application":
 			probe: dict = {"op": "application", "app": query.casefold()}
-			if platform:
+			if platform and rest.strip().casefold() in _phrases.FOLDERS:
+				query = rest.strip()
+			elif not platform and query.casefold() in _phrases.FOLDERS:
+				platform = "linux" if "@" in self.activeWindow() else "windows"
+			elif platform:
 				# Windows Terminal and similar menu entries include the platform in their name.
 				backend: LinkedGrant = self.linux if platform == "linux" else self
 				if not backend.request(probe, stop)["rank"]:
@@ -305,6 +310,11 @@ def serve() -> None:
 
 			try:
 				name: str = request["op"]
+				if name == "frame":
+					from tools._live import capture
+					frame: bytes = capture(grant if host else linux, request["window"], stop)
+					respond({"png": base64.b64encode(frame).decode("ascii")})
+					continue
 				if name in ("inventory", "focus", "application"):
 					if target:
 						raise ValueError("Automatic switching requires Full control.")
@@ -368,6 +378,8 @@ def serve() -> None:
 					raise ValueError("Unknown desktop command.")
 				args: dict = request["args"]
 				reply: dict = {"follow": {}}
+				pointer = grant if host else linux.input
+				pointer.tolerance = 4 if request.get("tolerance") == 4 else 0
 				if host:
 					services: dict = {"desktop": grant, "capture": lambda png: reply.update(png=base64.b64encode(png).decode("ascii"))}
 					if request["follow"]:

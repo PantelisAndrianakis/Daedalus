@@ -10,6 +10,7 @@ from collections.abc import Callable, Iterator
 from ctypes import wintypes
 from typing import Any
 
+from . import _phrases
 from .coding_tools import Cancelled
 
 try:
@@ -44,6 +45,7 @@ VOICE_KEYS: dict[str, str] = {
 	"undo": "Ctrl+Z",
 	"save": "Ctrl+S",
 }
+VOICE_KEYS.update(_phrases.KEYS)
 BROWSER_COMMANDS: dict[str, str] = {
 	"new tab": "new",
 	"open a new tab": "new",
@@ -82,7 +84,8 @@ WEBSITES: dict[str, str] = {
 	"github": "github.com",
 	"reddit": "www.reddit.com",
 }
-COMMAND_SEPARATOR: re.Pattern = re.compile(r'"[^"]*"|“[^”]*”|((?:,?\s+(?:and then|then|and)|,)\s+)(?=(?:open|launch|switch to|click|press [^,\r\n]{1,80}? button|type|point to|label|scroll up|scroll down|show controls|take a screenshot|screenshot|go to|search (?:you ?tube )?for|' + "|".join(VOICE_KEYS) + "|" + "|".join(BROWSER_COMMANDS) + r')\b)', re.IGNORECASE)
+EXTRA_STARTS: str = "|".join(re.escape(word.rstrip()) for word in (*_phrases.ALIASES, *_phrases.PREFIXES, *_phrases.FOLLOW, "double click", "please", "show numbers"))
+COMMAND_SEPARATOR: re.Pattern = re.compile(r'"[^"]*"|“[^”]*”|((?:,?\s+(?:and then|then|and|μετά|και μετά|luego|puis|dann)|,)\s+)(?=(?:open|launch|switch to|click|press [^,\r\n]{1,80}? button|type|point to|label|scroll up|scroll down|show controls|take a screenshot|screenshot|go to|search (?:you ?tube )?for|' + EXTRA_STARTS + "|" + "|".join(VOICE_KEYS) + "|" + "|".join(BROWSER_COMMANDS) + r')\b)', re.IGNORECASE)
 
 def websiteHost(text: str) -> str:
 	if not text.isascii() or not text.isprintable():
@@ -104,15 +107,18 @@ def browserWindow(hwnd: int) -> bool:
 	except (win32gui.error, psutil.Error) as error:
 		raise ValueError("The active window is unavailable. Repeat the command.") from error
 
-def localCommands(text: str, window: str | None, allowLaunch: bool = False, browser: Callable[[str], bool] | None = None) -> list[dict]:
+def localCommands(text: str, window: str | None, allowLaunch: bool = False, browser: Callable[[str], bool] | None = None, recent: tuple | None = None) -> list[dict]:
 	calls: list[dict] = []
+	previous: dict | None = None
+	if recent and recent[0] == window and time.monotonic() < recent[1]:
+		previous = recent[2]
 	start: int = 0
 	if window is not None:
 		for separator in COMMAND_SEPARATOR.finditer(text):
 			if not separator[1]:
 				continue
-			part: str = text[start:separator.start()].strip()
-			if "then" not in separator[1].casefold():
+			part: str = _phrases.normalize(text[start:separator.start()])
+			if separator[1].strip().casefold() in ("and", ",", ", and"):
 				if part.casefold().startswith("type "):
 					continue
 				# Keep phrases such as "search for copy and paste" out of the clipboard shortcuts.
@@ -120,7 +126,7 @@ def localCommands(text: str, window: str | None, allowLaunch: bool = False, brow
 					following: str = text[separator.end():].casefold()
 					if following.startswith(tuple(VOICE_KEYS)):
 						continue
-			call: dict | None = localCommand(part, window)
+			call: dict | None = localCommand(part, window, calls[-1] if calls else previous)
 			if not call:
 				if not calls:
 					return []
@@ -128,7 +134,7 @@ def localCommands(text: str, window: str | None, allowLaunch: bool = False, brow
 			calls.append(call)
 			start = separator.end()
 
-	last: dict | None = localCommand(text[start:], window)
+	last: dict | None = localCommand(text[start:], window, calls[-1] if calls else previous)
 	if last:
 		calls.append(last)
 	elif calls:
@@ -164,11 +170,29 @@ def localCommands(text: str, window: str | None, allowLaunch: bool = False, brow
 			calls.insert(0, localCommand("open Chrome", ""))
 	return calls
 
-def localCommand(text: str, window: str | None = None) -> dict | None:
+def localCommand(text: str, window: str | None = None, previous: dict | None = None) -> dict | None:
+	text = _phrases.normalize(text)
 	command: str = text.rstrip(".!?").strip()
 	key: str = command.casefold()
 	args: dict = {}
-	if window is not None and key in VOICE_KEYS:
+	if window is not None and key in _phrases.FOLLOW:
+		if not previous:
+			raise ValueError("No recent action in this window. Say the full command.")
+		prior: dict = json.loads(previous["arguments"])
+		if key == "click that" and previous["name"] == "point_to" and prior.get("name"):
+			name = "click"
+			args["name"] = prior["name"]
+		elif key != "click that" and previous["name"] == "scroll":
+			name = "scroll"
+			steps: int = prior["steps"]
+			if key.startswith("a little"):
+				steps = 1 if steps > 0 else -1
+			args["steps"] = steps
+		elif key in ("again", "do that again") and previous["name"] == "press_key" and prior["key"] in ("Ctrl++", "Ctrl+-", "Ctrl+Tab", "Ctrl+Shift+Tab", "PageUp", "PageDown"):
+			return previous.copy()
+		else:
+			raise ValueError("Say the full command. Only navigation and zoom can repeat.")
+	elif window is not None and key in VOICE_KEYS:
 		name: str = "press_key"
 		args["key"] = VOICE_KEYS[key]
 	elif window is not None and key.startswith("press ") and key.endswith(" button"):
@@ -185,11 +209,22 @@ def localCommand(text: str, window: str | None = None) -> dict | None:
 		name = "browser_action"
 		args["action"] = "navigate"
 		args["query"] = websiteHost(command[6:].strip())
+	elif window is not None and (key == "double click" or key.startswith("double click ")):
+		name = "click"
+		args["double"] = True
+		if key != "double click":
+			args["name"] = command[13:].strip()
+	elif key in ("scroll up a bit", "scroll down a bit"):
+		name = "scroll"
+		args["steps"] = 1 if "up" in key else -1
 	elif key in ("scroll up", "scroll down"):
 		name = "scroll"
 		args["steps"] = 3 if key == "scroll up" else -3
 	elif key in ("screenshot", "take a screenshot"):
 		name = "screenshot"
+	elif key == "show numbers":
+		name = "inspect_window"
+		args["numbers"] = True
 	elif key == "show controls":
 		name = "inspect_window"
 		args["names_only"] = True
@@ -206,7 +241,11 @@ def localCommand(text: str, window: str | None = None) -> dict | None:
 			args["title"] = command[len("switch to "):].strip()
 		elif key.startswith("click "):
 			name = "click"
-			args["button"] = command[6:].strip()
+			button: str = command[6:].strip()
+			if re.fullmatch(r"(?:number )?[0-9]{1,2}", button, re.I):
+				args["number"] = int(button.split()[-1])
+			else:
+				args["button"] = button
 		else:
 			name = "type_text"
 			args["text"] = text[5:]
@@ -258,6 +297,8 @@ def windows() -> dict[str, str]:
 	return items
 
 class Grant:
+	tolerance: int = 0
+
 	def __init__(self, session: str, target: str, emergency: Callable):
 		self.session: str = session
 		self.target: str = target
@@ -346,6 +387,22 @@ class Grant:
 		if win32gui.GetAncestor(win32gui.WindowFromPoint((x, y)), 2) != hwnd:
 			raise ValueError("Another window covers this point.")
 		return x, y
+
+	def movePointer(self, args: dict, stop: threading.Event) -> int:
+		import win32api
+
+		point: tuple = self.point(args, stop)
+		for _ in range(2):
+			win32api.SetCursorPos(point)
+			hwnd: int = self.window(args, stop, True)
+			current: tuple = win32api.GetCursorPos()
+			if current == point:
+				if win32gui.GetAncestor(win32gui.WindowFromPoint(point), 2) != hwnd:
+					raise ValueError("Another window covers this point.")
+				return hwnd
+			if max(abs(current[0] - point[0]), abs(current[1] - point[1])) > self.tolerance:
+				break
+		raise ValueError("Pointer moved.")
 
 	def controls(self, args: dict, stop: threading.Event) -> Iterator[tuple[Any, dict]]:
 		import uiautomation as auto

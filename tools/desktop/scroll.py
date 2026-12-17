@@ -17,10 +17,6 @@ def run(path: Path, args: dict, stop: threading.Event, snapshots: dict[Path, byt
 	if steps == 0:
 		raise ValueError("Choose a nonzero number of wheel steps.")
 	grant = args["_desktop"]
-	point: tuple = grant.point(args, stop)
-	win32api.SetCursorPos(point)
-	grant.window(args, stop, True)
-	if win32api.GetCursorPos() != point:
-		raise ValueError("Pointer moved.")
+	grant.movePointer(args, stop)
 	win32api.mouse_event(0x800, 0, 0, steps * 120)
 	return "Scroll sent."

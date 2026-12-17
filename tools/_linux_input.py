@@ -20,6 +20,8 @@ for number in range(1, 13):
 	KEYS[f"f{number}"] = 0xffbd + number
 
 class Input:
+	tolerance: int = 0
+
 	def __init__(self, stop: threading.Event):
 		self.stop: threading.Event = stop
 		self.session: str = ""
@@ -166,6 +168,13 @@ class Input:
 			if not self.wayland:
 				self.x.XSync(self.display, 0)
 
+	def position(self, window: int) -> tuple[int, int, int]:
+		child = ctypes.c_ulong()
+		coords = (ctypes.c_int * 5)()
+		if not self.x.XQueryPointer(self.display, window, ctypes.byref(ctypes.c_ulong()), ctypes.byref(child), *(ctypes.byref(coords, index * 4) for index in range(5))):
+			raise ValueError("Cannot identify the pointer location.")
+		return child.value, coords[0], coords[1]
+
 	def pointer(self, window: int, x: int, y: int, steps: int, check: Any) -> None:
 		if self.wayland:
 			raise ValueError("Use an accessible control name for Wayland clicks or scroll using the focused page.")
@@ -179,12 +188,18 @@ class Input:
 		for _ in range(abs(steps) or 1):
 			check()
 			current: int = self.x.XDefaultRootWindow(self.display)
+			actualX: int = -1
+			actualY: int = -1
 			while current and current != window:
-				child = ctypes.c_ulong()
-				coords = (ctypes.c_int * 5)()
-				self.x.XQueryPointer(self.display, current, ctypes.byref(ctypes.c_ulong()), ctypes.byref(child), *(ctypes.byref(coords, index * 4) for index in range(5)))
-				current = child.value
-			if current != window or coords[0] != x or coords[1] != y:
+				current, actualX, actualY = self.position(current)
+			if current == window and (actualX != x or actualY != y) and max(abs(actualX - x), abs(actualY - y)) <= self.tolerance:
+				check()
+				self.xt.XTestFakeMotionEvent(self.display, -1, x, y, 0)
+				self.x.XSync(self.display, 0)
+				current = self.x.XDefaultRootWindow(self.display)
+				while current and current != window:
+					current, actualX, actualY = self.position(current)
+			if current != window or actualX != x or actualY != y:
 				raise ValueError("Another window covers this point or the pointer moved.")
 			self.xt.XTestFakeButtonEvent(self.display, button, 1, 0)
 			self.xt.XTestFakeButtonEvent(self.display, button, 0, 0)

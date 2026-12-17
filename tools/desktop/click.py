@@ -9,6 +9,7 @@ PARAMETERS: dict = {
 	"y": ("integer?", "Y from screenshot top"),
 	"name": ("string?", "Exact accessible name"),
 	"button": ("string?", "Unique button name, ignoring case, instead of coordinates or ID"),
+	"number": ("integer?", "Recent number from inspect_window"),
 	"id": ("string?", "Automation ID"),
 	"double": ("boolean?", "Double click"),
 	"expect": ("string?", "Check for this exact accessible name in the same window after clicking"),
@@ -20,7 +21,11 @@ def run(path: Path, args: dict, stop: threading.Event, snapshots: dict[Path, byt
 	import win32gui
 
 	grant = args["_desktop"]
-	if "button" in args:
+	if "number" in args:
+		from .._numbers import numbered
+		with auto.UIAutomationInitializerInThread():
+			numbered(grant, args, stop, args.get("window", grant.target))
+	elif "button" in args:
 		key: str = args["button"].strip().casefold()
 		if not key:
 			raise ValueError("Name a button to click.")
@@ -45,21 +50,29 @@ def run(path: Path, args: dict, stop: threading.Event, snapshots: dict[Path, byt
 	elif "name" in args or "id" in args:
 		grant.activate(args, stop)
 		with auto.UIAutomationInitializerInThread():
-			item: dict | None = grant.match(args, stop)
+			item: dict | None = None
+			for _, candidate in grant.controls(args, stop):
+				if "name" in args and candidate["name"].casefold() != args["name"].casefold():
+					continue
+				if "id" in args and candidate["id"] != args["id"]:
+					continue
+				if item:
+					raise ValueError("Several controls match. Specify a unique name or ID.")
+				item = candidate
 			if not item or not item["enabled"]:
 				raise ValueError("No matching enabled control.")
 			args.update(x=item["x"], y=item["y"])
+	if args.get("double") and "x" not in args and "y" not in args:
+		hwnd = grant.window(args, stop, True)
+		x, y = win32gui.ScreenToClient(hwnd, win32api.GetCursorPos())
+		args.update(x=x, y=y)
 	if "x" not in args or "y" not in args:
 		raise ValueError("Specify both x and y or an accessible control.")
 
 	for index in range(2 if args.get("double") else 1):
 		if index:
 			stop.wait(0.06)
-		point: tuple = grant.point(args, stop)
-		win32api.SetCursorPos(point)
-		hwnd: int = grant.window(args, stop, True)
-		if win32api.GetCursorPos() != point:
-			raise ValueError("Pointer moved.")
+		hwnd: int = grant.movePointer(args, stop)
 		win32api.mouse_event(2, 0, 0)
 		win32api.mouse_event(4, 0, 0)
 

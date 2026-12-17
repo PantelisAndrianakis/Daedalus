@@ -9,6 +9,7 @@ import tempfile
 import threading
 import wave
 from collections.abc import Callable
+from concurrent.futures import Future
 from contextlib import ExitStack
 from pathlib import Path
 
@@ -26,7 +27,7 @@ LISTEN_MODELS: dict[str, tuple[str, str, str]] = {name: (item["repo"], item["rev
 MODEL: str = "base"
 MODEL_DIR: Path = Path(HERE, "models", "whisper")
 # Short clips can be detected as an unrelated language; anything outside these is redone as English.
-LANGUAGES: tuple[str, ...] = ("en", "el")
+LANGUAGES: tuple[str, ...] = ("en", "el", "es", "de", "fr", "zh", "ar", "sw")
 _ALIAS: str = "daedalusvoice"
 _lock: threading.Lock = threading.Lock()
 _model: object = None
@@ -125,7 +126,7 @@ class Recorder:
 			self.process = None
 
 class VoiceTurn:
-	"""Capture one utterance and release the microphone before running Whisper."""
+	"""Start one speculative transcription during a pause and discard it if speech resumes."""
 	def __init__(self):
 		self.stop: threading.Event = threading.Event()
 		self.done: threading.Event = threading.Event()
@@ -133,6 +134,8 @@ class VoiceTurn:
 		self.error: str = ""
 		self.status: str = "Starting"
 		self.window: str | None = None
+		self.interrupt: bool = False
+		self.interrupted: threading.Event = threading.Event()
 
 	def listen(self, activeWindow: Callable[[], str] | None = None) -> None:
 		try:
@@ -145,6 +148,23 @@ class VoiceTurn:
 			voiced: int = 0
 			quiet: int = 0
 			noise: float = 0.002
+			early: Future[str] | None = None
+			earlyVoiced: int = 0
+
+			def decode(samples: bytes) -> str:
+				with tempfile.TemporaryDirectory() as folder:
+					path: Path = Path(folder, "turn.wav")
+					with wave.open(str(path), "wb") as clip:
+						clip.setparams((1, 2, rate, 0, "NONE", "not compressed"))
+						clip.writeframes(samples)
+					return transcribe(path)
+
+			def preview(samples: bytes, result: Future[str]) -> None:
+				try:
+					result.set_result(decode(samples))
+				except Exception as error:
+					result.set_exception(error)
+
 			with ExitStack() as resources:
 				pulse: bool = bool(not IS_WINDOWS and os.environ.get("PULSE_SERVER") and shutil.which("parec"))
 				if pulse:
@@ -177,6 +197,9 @@ class VoiceTurn:
 					if level > max(0.006, noise * 3):
 						voiced += 1
 						quiet = 0
+						if voiced == 3 and self.interrupt and not self.stop.is_set():
+							self.interrupted.set()
+							hush()
 						# Pin the target once, before transcription or approval can change focus.
 						if voiced == 3 and activeWindow is not None:
 							self.window = activeWindow()
@@ -190,6 +213,10 @@ class VoiceTurn:
 							voiced = 0
 						if len(blocks) > 8:
 							blocks.pop(0)
+					elif quiet == 7 and early is None:
+						earlyVoiced = voiced
+						early = Future()
+						threading.Thread(target=preview, args=(b"".join(blocks), early), daemon=True).start()
 					elif quiet >= 16:
 						break
 					elif len(blocks) >= 60 * 20:
@@ -198,12 +225,10 @@ class VoiceTurn:
 			if self.stop.is_set():
 				return
 			self.status = "Transcribing"
-			with tempfile.TemporaryDirectory() as folder:
-				path: Path = Path(folder, "turn.wav")
-				with wave.open(str(path), "wb") as clip:
-					clip.setparams((1, 2, rate, 0, "NONE", "not compressed"))
-					clip.writeframes(b"".join(blocks))
-				self.text = transcribe(path)
+			if early is not None and earlyVoiced == voiced:
+				self.text = early.result()
+			if not self.text and not self.stop.is_set():
+				self.text = decode(b"".join(blocks))
 		except Exception as error:
 			self.error = str(error) or type(error).__name__
 		finally:

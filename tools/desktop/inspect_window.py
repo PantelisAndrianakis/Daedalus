@@ -8,6 +8,7 @@ PARAMETERS: dict = {
 	"window": ("string?", "ID from list_windows, required in Full control"),
 	"offset": ("integer?", "Controls to skip"),
 	"names_only": ("boolean?", "List visible names without field values or coordinates"),
+	"numbers": ("boolean?", "Show temporary numbers for visible controls"),
 }
 
 def run(path: Path, args: dict, stop: threading.Event, snapshots: dict[Path, bytes]) -> str:
@@ -19,6 +20,10 @@ def run(path: Path, args: dict, stop: threading.Event, snapshots: dict[Path, byt
 	lines: list[str] = []
 	namesOnly: bool = args.get("names_only", False)
 	with auto.UIAutomationInitializerInThread():
+		if args.get("numbers"):
+			from .._numbers import numbered
+			grant = args["_desktop"]
+			return numbered(grant, args, stop, args.get("window", grant.target))
 		for index, (control, item) in enumerate(args["_desktop"].controls(args, stop)):
 			if index < offset:
 				continue
