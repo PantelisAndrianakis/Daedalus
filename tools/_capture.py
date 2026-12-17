@@ -17,7 +17,10 @@ def export(desktop: Any, args: dict, stop: threading.Event) -> str:
 	if args.get("clipboard"):
 		if "record" in args:
 			raise ValueError("Choose either recording or clipboard capture.")
-		png: bytes = capture(desktop, key, stop)
+		png: bytes = capture(desktop, key, stop, True)
+		if "shape" in args:
+			from tools._markup import render
+			png = render(png, args)
 		if os.name == "nt":
 			import win32clipboard as clipboard
 			from PIL import Image
@@ -33,7 +36,7 @@ def export(desktop: Any, args: dict, stop: threading.Event) -> str:
 			finally:
 				clipboard.CloseClipboard()
 		else:
-			desktop.check()
+			desktop.guard()
 			command: list[str] = ["wl-copy", "--type", "image/png"] if desktop.input.wayland else ["xclip", "-selection", "clipboard", "-t", "image/png", "-i"]
 			subprocess.run(command, input=png, check=True, timeout=4, stdout=subprocess.DEVNULL)
 		return "Copied the approved window to the clipboard."

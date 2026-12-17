@@ -6,6 +6,11 @@ DESCRIPTION: str = "Save an approved window PNG locally. Optional question uses 
 PARAMETERS: dict = {
 	"window": ("string?", "ID from list_windows, required in Full control"),
 	"record": ("integer?", "Record 1 to 15 seconds without audio"),
+	"shape": ("string?", "Clipboard only. Crop region or draw box or line in window pixels"),
+	"x": ("integer?", "First x"),
+	"y": ("integer?", "First y"),
+	"right": ("integer?", "Second x"),
+	"bottom": ("integer?", "Second y"),
 	"clipboard": ("boolean?", "Replace the clipboard with the window image"),
 	"question": ("string?", "Question for the running local vision model"),
 }

@@ -1,5 +1,6 @@
 """Number visible controls for one window and reject stale selections."""
 import os
+import subprocess
 import threading
 import time
 from typing import Any
@@ -15,7 +16,6 @@ def numbered(desktop: Any, args: dict, stop: threading.Event, key: str) -> Any:
 		raise ValueError("Say show numbers again in this window.")
 	if windows:
 		import win32gui
-		import win32con as win
 		hwnd: int = desktop.window(args, stop, True)
 		left, top = win32gui.ClientToScreen(hwnd, (0, 0))
 		_, _, width, height = win32gui.GetClientRect(hwnd)
@@ -34,6 +34,8 @@ def numbered(desktop: Any, args: dict, stop: threading.Event, key: str) -> Any:
 		y: int = item["y"]
 		if not (0 <= x < width and 0 <= y < height):
 			continue
+		if any(abs(row[4] - x) < 32 and abs(row[5] - y) < 26 for row in rows):
+			continue
 		identifier: tuple = tuple(node.GetRuntimeId()) if windows else node.address
 		rows.append((identifier, item["name"], item["type"], item["id"], x, y))
 		nodes.append(node)
@@ -48,18 +50,31 @@ def numbered(desktop: Any, args: dict, stop: threading.Event, key: str) -> Any:
 		raise ValueError("No visible interactive controls to number.")
 
 	lines: list[str] = []
+	for index, (_, label, role, _, x, y) in enumerate(rows, 1):
+		lines.append(f"{index}. {' '.join(label.split())[:80] or role}")
+	desktop.numbered = (key, time.monotonic() + 20, rows)
+	if windows or not desktop.input.wayland:
+		threading.Thread(target=badges, args=(desktop, desktop.numbered, left, top, stop), daemon=True).start()
+	return "Say click and a number within 20 seconds.\n" + "\n".join(lines)
+
+def badges(desktop: Any, selection: tuple, left: int, top: int, stop: threading.Event) -> None:
+	windows: bool = os.name == "nt"
+	key, deadline, rows = selection
+	if windows:
+		import win32gui
+		import win32con as win
+		hwnd: int = int(key.split(":")[-1])
 	popups: list = []
 	root: Any = None
 	try:
-		if not windows and not desktop.input.wayland:
+		if not windows:
 			try:
 				import tkinter as tk
 				root = tk.Tk()
 				root.withdraw()
 			except ImportError:
-				pass
+				return
 		for index, (_, label, role, _, x, y) in enumerate(rows, 1):
-			lines.append(f"{index}. {' '.join(label.split())[:80] or role}")
 			if windows:
 				flags: int = win.WS_EX_LAYERED | win.WS_EX_TRANSPARENT | win.WS_EX_NOACTIVATE | win.WS_EX_TOOLWINDOW | win.WS_EX_TOPMOST
 				style: int = win.WS_POPUP | win.WS_BORDER | win.SS_CENTERIMAGE | win.SS_CENTER
@@ -74,18 +89,20 @@ def numbered(desktop: Any, args: dict, stop: threading.Event, key: str) -> Any:
 				badge.attributes("-topmost", True)
 				tk.Label(badge, text=str(index), bg="#202733", fg="white", padx=5).pack()
 				badge.geometry(f"+{left+x}+{top+y}")
-		if root or popups:
-			for _ in range(60):
-				stop.wait(0.05)
-				if windows:
-					desktop.window(args, stop, True)
-				else:
-					desktop.guard()
-					root.update()
+		while desktop.numbered is selection and time.monotonic() < deadline and not stop.is_set():
+			if windows:
+				if desktop.revoked.is_set() or win32gui.GetForegroundWindow() != hwnd or win32gui.ClientToScreen(hwnd, (0, 0)) != (left, top):
+					return
+			else:
+				pid: str = subprocess.check_output(["xdotool", "getwindowfocus", "getwindowpid"], text=True, timeout=1, stderr=subprocess.DEVNULL).strip()
+				if pid != key.partition("@")[0]:
+					return
+				root.update()
+			stop.wait(0.05 if windows else 0.25)
+	except (OSError, subprocess.SubprocessError):
+		return
 	finally:
 		if root:
 			root.destroy()
 		for popup in popups:
 			win32gui.DestroyWindow(popup)
-	desktop.numbered = (key, time.monotonic() + 30, rows)
-	return "Say click and a number within 30 seconds.\n" + "\n".join(lines)

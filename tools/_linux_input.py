@@ -188,6 +188,8 @@ class Input:
 		check()
 		if self.takeover and self.takeover.anchor is not None:
 			self.takeover.anchor = (x, y)
+			self.takeover.origin = (x, y)
+			self.takeover.lastMove = time.monotonic()
 		self.xt.XTestFakeMotionEvent(self.display, -1, x, y, 0)
 		self.x.XSync(self.display, 0)
 		check()

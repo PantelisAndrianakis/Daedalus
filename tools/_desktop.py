@@ -223,8 +223,10 @@ def localCommand(text: str, window: str | None = None, previous: dict | None = N
 	elif key in ("scroll up", "scroll down"):
 		name = "scroll"
 		args["steps"] = 3 if key == "scroll up" else -3
-	elif key in ("screenshot", "take a screenshot"):
+	elif key in ("attach screenshot", "screenshot", "take a screenshot"):
 		name = "screenshot"
+		if key != "attach screenshot":
+			args["clipboard"] = True
 	elif key == "show numbers":
 		name = "inspect_window"
 		args["numbers"] = True
@@ -258,7 +260,10 @@ def localCommand(text: str, window: str | None = None, previous: dict | None = N
 		if not match:
 			return None
 		name = "point_to"
-		args["name"] = match[2]
+		if match[1].casefold() == "label":
+			args["label"] = text[6:]
+		else:
+			args["name"] = re.sub(r"^(?:the )?(.+) button$", r"\1", match[2], flags=re.I)
 
 	if window and name not in FULL_COMMANDS:
 		args["window"] = window
@@ -410,6 +415,8 @@ class Grant:
 				win32api.SetCursorPos(point)
 				if self.takeover.anchor is not None:
 					self.takeover.anchor = point
+					self.takeover.origin = point
+					self.takeover.lastMove = time.monotonic()
 			hwnd: int = self.window(args, stop, True)
 			current: tuple = win32api.GetCursorPos()
 			if current == point:

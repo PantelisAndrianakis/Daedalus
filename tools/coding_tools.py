@@ -475,6 +475,8 @@ def _execute(call: dict, approve: Callable[[str, str], bool], stop: threading.Ev
 	if name == "blender_script":
 		detail += "\n\nRuns Python in Blender with access to files, processes and network services."
 	if name == "screenshot":
+		if "shape" in args and (not args.get("clipboard") or not all(field in args for field in ("x", "y", "right", "bottom"))):
+			raise ValueError("Choose clipboard and both points for markup.")
 		if "record" in args:
 			detail += "\n\nSave a silent window recording in Videos/Daedalus."
 		elif args.get("clipboard"):

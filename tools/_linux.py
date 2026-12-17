@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any
 
 import dbus
+from tools import _outcome
 from gi.repository import Gio, GLib
 
 from tools._linux_input import Input
@@ -54,10 +55,15 @@ class Node:
 	def focus(self) -> None:
 		self.obj.GrabFocus(dbus_interface=PREFIX + "Component", timeout=1)
 
-	def invoke(self) -> None:
+	def invoke(self, gesture: str = "click") -> None:
 		actions = dbus.Interface(self.obj, PREFIX + "Action")
 		for index, action in enumerate(actions.GetActions(timeout=1)):
-			if action[0].casefold() in ("click", "press", "activate", "open", "jump"):
+			names: tuple = ("click", "press", "activate", "open", "jump")
+			if gesture == "right":
+				names = ("show menu", "show context menu", "context menu", "right click")
+			elif gesture == "double":
+				names = ("double click", "double-click")
+			if action[0].casefold() in names:
 				if actions.DoAction(index, timeout=2):
 					return
 				break
@@ -189,6 +195,21 @@ class Desktop:
 				item["value"] = str(node.obj.GetText(0, 1024, dbus_interface=PREFIX + "Text", timeout=1))
 			yield node, item
 
+	def atPoint(self, x: int, y: int) -> Node:
+		from tools._numbers import TYPES as interactive
+		match: Node | None = None
+		for node, item in self.controls():
+			if item["type"] not in interactive or not item["enabled"]:
+				continue
+			left, top, width, height = node.rect()
+			if left <= x < left + width and top <= y < top + height:
+				if match:
+					raise ValueError("Several controls occupy that point. Use an accessible name.")
+				match = node
+		if not match:
+			raise ValueError("No accessible control at this point.")
+		return match
+
 	def match(self, args: dict) -> tuple[Node, dict] | None:
 		expected: dict = {key: args[key] for key in ("name", "id", "type", "value", "enabled") if key in args}
 		button: str = args.get("button", "").strip().casefold()
@@ -234,12 +255,21 @@ class Desktop:
 					raise ValueError("Could not replace the selection.")
 			elif not editor.InsertText(int(offset), text, len(text.encode("utf-8")), timeout=2):
 				raise ValueError("The focused field refused text input.")
+			self.guard()
+			if not node.state() & FOCUSED or info.GetText(int(offset), int(offset) + len(text), timeout=1) != text:
+				raise _outcome.Cancelled("Could not confirm inserted text. Check the field before continuing.")
 			info.SetCaretOffset(int(offset) + len(text), timeout=1)
 			return
 		raise ValueError("Focus an editable field outside password controls.")
 
 	def applications(self, key: str) -> tuple[int, list]:
 		aliases: dict = {"notepad": ("kate", "kwrite", "text editor", "mousepad"), "calculator": ("kcalc", "calculator", "gnome calculator"), "file explorer": ("dolphin", "files"), "chrome": ("google chrome", "chromium", "chromium web browser", "brave", "firefox", "firefox web browser"), "edge": ("microsoft edge",)}
+		if key == "browser":
+			browser = Gio.AppInfo.get_default_for_uri_scheme("https")
+			if browser:
+				return 2, [browser]
+		aliases["visual studio code"] = ("code", "code - oss", "vscodium")
+		aliases["notes"] = ("knotes", "gnome notes", "kate")
 		apps: list = Gio.AppInfo.get_all()
 		for choice in (key, *aliases.get(key, ())):
 			matches: list = []
@@ -435,6 +465,13 @@ class Desktop:
 			args.update(x=details["x"], y=details["y"])
 
 		left, top, width, height = self.frame.rect()
+		if name == "point_to" and args.get("shape"):
+			from tools._markup import overlay
+			return overlay(self, args, self.stop, 0)
+		if name == "point_to" and args.get("relative"):
+			args.update(x=args["x"] * width // 1000, y=args["y"] * height // 1000)
+		if name == "point_to" and args.get("label") and "x" not in args and "y" not in args:
+			args.update(x=width // 2, y=height // 2)
 		if name == "click" and (args.get("cursor") or args.get("double")) and "x" not in args and "y" not in args and not self.input.wayland:
 			_, pointerX, pointerY = self.input.position(self.input.focused(self.pid))
 			args.update(x=pointerX - left, y=pointerY - top)
@@ -467,17 +504,35 @@ class Desktop:
 			if self.input.wayland:
 				if "x" in args or "y" in args:
 					raise ValueError("Wayland scrolling uses the focused page.")
-				for _ in range((abs(steps) + 2) // 3):
+				pages, lines = divmod(abs(steps), 3)
+				if lines:
+					for _, role, state in self.walk(self.frame):
+						if state & FOCUSED and role in ("document web", "document frame", "scroll pane") and not state & EDITABLE:
+							break
+					else:
+						pages += 1
+						lines = 0
+				for _ in range(pages):
 					self.input.key("pageup" if steps > 0 else "pagedown", self.keyboardFocus)
+				for _ in range(lines):
+					self.input.key("up" if steps > 0 else "down", self.keyboardFocus)
 			else:
 				self.input.pointer(self.input.focused(self.pid), left + x, top + y, steps, self.guard)
 			return "Scroll sent."
 
-		if control and not args.get("double") and not args.get("right"):
+		if self.input.wayland and not control:
+			control = self.atPoint(left + x, top + y)
+		before: int = 0 if args.get("expect") else _outcome.observe(self, args, self.stop)
+		if control and (self.input.wayland or not args.get("double") and not args.get("right")):
 			self.guard()
 			if not control.state() & ENABLED:
 				raise ValueError("Control is disabled.")
-			control.invoke()
+			gesture: str = "click"
+			if args.get("right"):
+				gesture = "right"
+			elif args.get("double"):
+				gesture = "double"
+			control.invoke(gesture)
 		else:
 			if self.input.wayland:
 				raise ValueError("Wayland requires a named accessible control for clicks.")
@@ -489,5 +544,5 @@ class Desktop:
 				self.guard()
 				if self.match({"name": args["expect"]}):
 					return "Click sent. Expected control is visible."
-			return "Click sent. Expected control not found."
-		return "Click sent. Verify the result."
+			raise _outcome.Cancelled("Click sent once. Expected control not found.")
+		return "Click sent." + _outcome.verify(self, args, self.stop, before)

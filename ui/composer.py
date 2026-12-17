@@ -2,6 +2,7 @@
 import base64
 import ctypes
 import http.client
+import json
 import math
 import os
 import random
@@ -28,7 +29,7 @@ from chat.memory import apiMessages, chatTokens
 from chat.providers import apiModels, cliModels
 from core.embedder import EMBED_MODELS
 from core.config import IS_WINDOWS, LOCAL_MODEL, NO_WINDOW, SETTINGS_PATH, UI_FONT, loadSettings, writeJson
-from core import mediagen, voice
+from core import live_voice, mediagen, voice
 from core.server import serverReady
 ICON_FONT: str = "Segoe MDL2 Assets"
 # Copy, Fork and Regenerate in that font, and the tick shown after a copy.
@@ -56,8 +57,8 @@ Keys
 Enter sends, Shift+Enter starts a new line
 Click the speaker to listen and send after a pause. Click again or press Escape to stop voice chat.
 Right-click the speaker for recognition and reply languages or to interrupt replies with headphones. With a local vision model and Desktop enabled, use Screen off to start sharing while speaking.
-Right-click Desktop for diagnostics, pointer tolerance and global activation. Ctrl+Shift+Space opens the floating bar.
-Say "show numbers" then "click 2" within 30 seconds. After scrolling try "a little more". After pointing to a control say "click that".
+Right-click Desktop for diagnostics, pointer tolerance and global activation. The default floating bar shortcut is Ctrl+Shift+Space.
+Say "show numbers" then "click 2" within 20 seconds. After scrolling try "a little more". After pointing to a control say "click that".
 Try "next tab", "zoom in", "find on page", "double click", "bold the selection" or "open downloads".
 Up and Down recall your earlier messages
 Ctrl+F or the magnifier finds text in the open chat
@@ -137,7 +138,25 @@ class Composer:
 			if self.liveView:
 				self.liveView.stop.set()
 				self.liveView = None
-			self.viewButton.configure(text="Screen off")
+			if self.liveConversation:
+				self.liveConversation.view = None
+			self.viewButton.configure(text="Live · Screen off" if self.liveConversation else "Screen off")
+			return
+		if self.liveConversation:
+			grant = self.desktop
+			if not grant or not grant.target:
+				self.showChatStatus("Choose Desktop > One window before starting Gemini Live to share a window.", transient=True)
+				return
+			if not self.prompt("Share one window with Google?", "Google receives images of the approved window about once a second, including private information. Focus it within three seconds. Losing focus ends sharing.", "Share"):
+				return
+			if not self.liveConversation or self.desktop is not grant or grant.revoked.is_set():
+				return
+			self.sharing = threading.Event()
+			view = _live.View(grant, grant.target, self.sharing)
+			self.liveView = view
+			self.liveConversation.view = view
+			self.viewButton.configure(text="Live · Screen on")
+			self.root.after(3000, lambda: threading.Thread(target=view.sample, daemon=True).start() if self.liveView is view else None)
 			return
 		if self.talkDraft is None or not self.desktop or self.chatModel.get() != LOCAL_MODEL or not serverReady():
 			self.showChatStatus("Start a local vision model, enable Desktop and turn on the speaker first.", transient=True)
@@ -149,6 +168,10 @@ class Composer:
 			self.viewButton.configure(text="Screen on")
 
 	def stopTalk(self) -> None:
+		if self.liveConversation:
+			self.liveConversation.stop.set()
+			self.liveConversation = None
+			self.viewButton.configure(text="Screen off")
 		if self.sharing:
 			self.toggleView()
 		if self.talkDraft is None:
@@ -197,6 +220,9 @@ class Composer:
 		self.talkTimer = None
 		if self.talkDraft is None:
 			return
+		if IS_WINDOWS and not self.reviewWindow and not (self.desktop and self.desktop.monitoring) and ctypes.windll.user32.GetAsyncKeyState(27) & 0x8000:
+			self.stopTalk()
+			return
 		if self.closing or not self.current or self.readingDrop or (self.desktop and self.desktop.revoked.is_set()):
 			self.stopTalk()
 			return
@@ -204,6 +230,18 @@ class Composer:
 			self.stopTalk()
 			return
 
+		if self.liveConversation:
+			if self.liveConversation.stop.is_set() or self.chatBusy or self.pendingSend or self.reviewWindow:
+				error: str = self.liveConversation.error
+				self.stopTalk()
+				if error:
+					self.showChatStatus(error, transient=True)
+				return
+			if self.liveView and self.liveView.error:
+				self.toggleView()
+				self.showChatStatus("Window sharing ended. Gemini Live microphone remains on.", transient=True)
+			self.talkTimer = self.root.after(100, self.pollTalk)
+			return
 		if self.reviewWindow:
 			self.talkTimer = self.root.after(150, self.pollTalk)
 			return
@@ -353,7 +391,7 @@ class Composer:
 			status("Downloading the speech model...")
 			voice.downloadModel(progress)
 
-		self.downloadWindow("Voice input", lang.tr("Voice input runs offline on this computer. It needs a one-time download of {0}.").format(needs), work, "Voice input is ready. Click the mic to record.")
+		self.downloadWindow("Voice input", lang.tr("Voice input runs offline on this computer. It needs a one-time download of {0}.").format(needs), work, "Voice input is ready. Click the mic to record.", lambda completed: self.testAccess(11) if completed and not self.closing else None)
 
 	def setupMemory(self) -> None:
 		"""One-time download of the model that finds memories by meaning."""
@@ -657,7 +695,14 @@ class Composer:
 		self.desktopButton.bind("<Button-3>", self.desktopOptions)
 		self.commandBar: tk.Toplevel | None = None
 		self.barKey: subprocess.Popen | None = None
-		self.root.bind("<Control-Shift-space>", lambda event: self.showBar(), add="+")
+		self.barKeys: tuple = ("Space", "F8", "F9", "F10")
+		self.barShortcut: str = self.settings.get("bar_shortcut", "Space")
+		if self.barShortcut not in self.barKeys:
+			self.barShortcut = "Space"
+		self.pausedChain: tuple | None = None
+		for key in self.barKeys:
+			symbol: str = "space" if key == "Space" else key
+			self.root.bind(f"<Control-Shift-{symbol}>", lambda event, choice=key: self.showBar() if self.barShortcut == choice else None, add="+")
 		if not IS_WINDOWS:
 			self.root.bind("<Control-Shift-F12>", lambda event: self.toggleDesktop() if self.desktop else None, add="+")
 		self.goalButton: ttk.Button = ttk.Button(context, text="Goal: Off", style="Tool.TButton", cursor="hand2", command=self.toggleGoal)
@@ -820,6 +865,7 @@ class Composer:
 		# Voice input records with the platform's own tools and transcribes with the optional faster-whisper package.
 		self.recorder: voice.Recorder | None = None
 		self.transcribing: bool = False
+		self.liveConversation: live_voice.Conversation | None = None
 		self.talkDraft: tuple | None = None
 		self.sharing: threading.Event | None = None
 		self.liveView: _live.View | None = None
@@ -862,14 +908,35 @@ class Composer:
 
 		self.talkButton: ttk.Button = ttk.Button(side, image=self.talkImages[False], style="Attach.Tool.TButton", cursor="hand2", command=self.toggleTalk)
 		self.talkButton.pack(side="left")
-		self.commandLanguage: str | None = None
-		self.replyLanguage: str = ""
+		languages: list[str] = ["Automatic", "English", "Greek", "Spanish", "German", "French", "Chinese", "Arabic", "Swahili"]
+		self.commandLanguage: str | None = self.settings.get("command_language")
+		if self.commandLanguage not in voice.LANGUAGES:
+			self.commandLanguage = None
+		self.replyLanguage: str = self.settings.get("reply_language", "")
+		if self.replyLanguage not in languages[1:]:
+			self.replyLanguage = ""
 		self.sendingVoice: bool = False
 		self.testingInput: bool = False
 		def interruptMode(event: tk.Event) -> None:
-			choice: int | None = self.popup(event.x_root, event.y_root, ["Wait for spoken replies", "Interrupt by speaking (headphones only)", "Recognition language", "Reply language"], int(self.interruptSpeech))
+			choice: int | None = self.popup(event.x_root, event.y_root, ["Wait for spoken replies", "Interrupt by speaking (headphones only)", "Recognition language", "Reply language", "Start Gemini Live (cloud)"], int(self.interruptSpeech))
+			if choice == 4:
+				if self.talkDraft is not None or self.testingInput or self.recorder or self.transcribing or self.chatBusy or self.pendingSend or not self.current or voice.speaking():
+					self.showChatStatus("Stop voice chat and pending work before starting Gemini Live.", transient=True)
+					return
+				if not os.environ.get("GEMINI_API_KEY"):
+					self.prompt("Gemini Live", "Set GEMINI_API_KEY before launching Daedalus to use this optional cloud mode.")
+					return
+				if not self.prompt("Start Gemini Live?", "Google receives continuous microphone audio until you stop with the speaker or Escape. API charges can apply. Use headphones. Screen sharing requires separate approval. This conversation cannot run desktop commands.", "Start"):
+					return
+				self.liveConversation = live_voice.Conversation(self.replyLanguage)
+				self.talkDraft = self.sendDraft()
+				self.talkMuted = False
+				self.talkButton.configure(image=self.talkImages[True])
+				self.viewButton.configure(text="Live · Screen off")
+				threading.Thread(target=self.liveConversation.run, daemon=True).start()
+				self.pollTalk()
+				return
 			if choice in (2, 3):
-				languages: list[str] = ["Automatic", "English", "Greek", "Spanish", "German", "French", "Chinese", "Arabic", "Swahili"]
 				codes: list[str | None] = [None, *voice.LANGUAGES]
 				selected: int = codes.index(self.commandLanguage) if choice == 2 else languages.index(self.replyLanguage or "Automatic")
 				index: int | None = self.popup(event.x_root, event.y_root, languages, selected)
@@ -877,6 +944,7 @@ class Composer:
 					return
 				if choice == 2:
 					self.commandLanguage = codes[index]
+					self.storeControl("command_language", self.commandLanguage)
 					if self.talkTurn:
 						self.talkTurn.stop.set()
 						self.talkTurn = None
@@ -885,6 +953,7 @@ class Composer:
 						self.liveView = None
 				else:
 					self.replyLanguage = languages[index] if index else ""
+					self.storeControl("reply_language", self.replyLanguage)
 			elif choice is not None:
 				self.interruptSpeech = choice == 1
 				if self.talkTurn:
@@ -908,7 +977,9 @@ class Composer:
 				label = "Start hands-free voice chat. Right-click for languages and interruption settings."
 				if self.talkDraft is not None:
 					label = "Stop listening and speaking (Esc)"
-					if self.talkTurn:
+					if self.liveConversation:
+						label = self.liveConversation.status + ". " + label
+					elif self.talkTurn:
 						label = self.talkTurn.status + ". " + label
 			else:
 				label = "Stop dictation and add text to the draft" if self.recorder else "Dictate a draft to review before sending"
@@ -1952,7 +2023,7 @@ class Composer:
 		self.showChatStatus("The model is not running. Press Start in Settings (or wait for it to finish loading).")
 		return False
 
-	def storeControl(self, key: str, enabled: bool) -> None:
+	def storeControl(self, key: str, enabled: bool | str | None) -> None:
 		self.settings[key] = enabled
 		try:
 			writeJson(Path(SETTINGS_PATH), {**loadSettings(), key: enabled})
@@ -2055,85 +2126,135 @@ class Composer:
 		script: str = str(Path(__file__).resolve().parents[1] / "tools" / "_bar_key.py")
 		python: str = sys.executable
 		try:
-			if not IS_WINDOWS and os.environ.get("WSL_DISTRO_NAME"):
+			if not IS_WINDOWS and os.environ.get("XDG_SESSION_TYPE") == "wayland":
+				python = "/usr/bin/python3"
+			elif not IS_WINDOWS and os.environ.get("WSL_DISTRO_NAME"):
 				python = "python.exe"
 				script = subprocess.check_output(["wslpath", "-w", script], text=True, timeout=3).strip()
-			process = subprocess.Popen([python, "-I", "-B", script], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, creationflags=NO_WINDOW)
+			process = subprocess.Popen([python, "-I", "-B", script, self.barShortcut], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, creationflags=NO_WINDOW)
 		except (OSError, subprocess.SubprocessError) as error:
 			self.showChatStatus(str(error), transient=True)
 			return
 		self.barKey = process
 
+		def emergency() -> None:
+			if self.barKey is process:
+				self.stopTalk()
+				if self.desktop:
+					self.toggleDesktop()
+
 		def watch() -> None:
 			for line in process.stdout:
 				if self.closing or self.barKey is not process:
 					return
-				if line.strip() == "show":
+				if line.strip() == "stop":
+					self.root.after(0, emergency)
+				elif line.strip() == "show":
 					self.root.after(0, lambda: self.showBar() if self.barKey is process else None)
 				else:
-					self.root.after(0, lambda: self.showChatStatus("Global Ctrl+Shift+Space enabled.", transient=True))
+					self.root.after(0, lambda: self.showChatStatus(f"Global Ctrl+Shift+{self.barShortcut} enabled.", transient=True))
 			if not self.closing and self.barKey is process:
 				self.root.after(0, unavailable)
 
 		def unavailable() -> None:
 			if self.barKey is process:
 				self.barKey = None
-				self.showChatStatus("Global shortcut unavailable. Use Ctrl+Shift+Space inside Daedalus.", transient=True)
+				self.showChatStatus(f"Global shortcut unavailable. Use Ctrl+Shift+{self.barShortcut} inside Daedalus.", transient=True)
 
 		threading.Thread(target=watch, daemon=True).start()
+
+	def testAccess(self, choice: int) -> None:
+		if self.testingInput or self.talkDraft is not None or self.recorder or self.transcribing or self.chatBusy or voice.speaking():
+			self.showChatStatus("Stop voice chat and finish pending work first.", transient=True)
+			return
+		desktop: _desktop.Grant | None = self.desktop
+		if choice == 11 and (not voice.installed() or not voice.modelReady()):
+			self.showChatStatus("Install the local voice model first.", transient=True)
+			return
+		if choice == 8 and not desktop:
+			self.showChatStatus("Enable Desktop first.", transient=True)
+			return
+		message: str = "Speak for up to six seconds. This checks sound levels without transcribing or saving audio."
+		if choice == 11:
+			message = "Say a command such as select all then copy. Check the interpretation without performing any actions."
+		if choice == 8:
+			message = "Focus the approved window within three seconds. With Full control this checks the active window. One local capture is discarded without sending it to a model."
+		if not self.prompt("Test access?", message, "Start"):
+			return
+		self.testingInput = True
+		probe = voice.VoiceTurn()
+		probe.probe = choice == 7
+		probe.language = self.commandLanguage
+
+		def checkWindow() -> None:
+			try:
+				if probe.stop.wait(3) or desktop.revoked.is_set():
+					raise ValueError("Window test cancelled.")
+				window: str = desktop.target or (_desktop.activeWindow() if IS_WINDOWS else desktop.activeWindow())
+				view = _live.View(desktop, window, probe.stop)
+				view.sample(True)
+				if not view.latest:
+					raise ValueError(view.error or "No window image.")
+				probe.status = "Window capture succeeded."
+			except Exception as error:
+				probe.error = str(error)
+			finally:
+				probe.done.set()
+
+		def report() -> None:
+			if not probe.done.is_set():
+				self.root.after(100, report)
+				return
+			self.testingInput = False
+			result: str = probe.error or probe.status
+			if choice == 11 and probe.text:
+				try:
+					steps: list[dict] = _desktop.localCommands(probe.text, "")
+					result = probe.text + "\n\n" + ("\n".join(step["name"] + " " + step["arguments"] for step in steps) or "No local command matched.")
+				except ValueError as error:
+					result = str(error)
+			if result in ("Listening", "Starting"):
+				result = "No sustained sound detected."
+			self.prompt("Access test", result)
+
+		self.root.after(6000 if choice == 7 else 12000, probe.stop.set)
+		threading.Thread(target=checkWindow if choice == 8 else probe.listen, daemon=True).start()
+		report()
 
 	def desktopOptions(self, event: tk.Event) -> None:
 		from ui.desktop_options import diagnostics
 
 		action: str = "Disable" if self.barKey else "Enable"
-		choice: int | None = self.popup(event.x_root, event.y_root, ["Check desktop and voice setup", "Pointer: strict", "Pointer: controller drift up to 4 px", "Floating command bar", action + " global Ctrl+Shift+Space", "Takeover sensitivity", "Desktop confirmations", "Test microphone", "Test window access"])
+		choice: int | None = self.popup(event.x_root, event.y_root, ["Check desktop and voice setup", "Pointer: strict", "Pointer: controller drift up to 4 px", "Floating command bar", action + " global Ctrl+Shift+" + self.barShortcut, "Takeover sensitivity", "Desktop confirmations", "Test microphone", "Test window access", "Command bar shortcut", "Resume interrupted chain", "Practice voice commands"])
 		if choice == 0:
 			self.prompt("Desktop and voice setup", diagnostics())
-		elif choice in (7, 8):
-			if self.testingInput or self.talkDraft is not None or self.recorder or self.transcribing or self.chatBusy or voice.speaking():
-				self.showChatStatus("Stop voice chat and finish pending work first.", transient=True)
+		elif choice == 9:
+			selection: int | None = self.popup(event.x_root, event.y_root, ["Ctrl+Shift+" + key for key in self.barKeys], self.barKeys.index(self.barShortcut))
+			if selection is None:
 				return
-			desktop: _desktop.Grant | None = self.desktop
-			if choice == 8 and not desktop:
-				self.showChatStatus("Enable Desktop first.", transient=True)
+			restart: bool = self.barKey is not None
+			if restart:
+				self.toggleBarKey()
+			self.barShortcut = self.barKeys[selection]
+			self.storeControl("bar_shortcut", self.barShortcut)
+			if restart:
+				self.root.after(250, lambda: self.toggleBarKey() if not self.barKey else None)
+		elif choice == 10:
+			if not self.desktop or not self.pausedChain or self.chatBusy or self.planning or self.pendingSend or self.goalArmed or self.talkDraft is not None or self.pendingImages or self.pendingDocuments or self.input.get("1.0", "end-1c"):
+				self.showChatStatus("Enable Desktop, stop voice chat and clear the draft before resuming a paused chain.", transient=True)
 				return
-			message: str = "Speak for up to six seconds. This checks sound levels without transcribing or saving audio."
-			if choice == 8:
-				message = "Focus the approved window within three seconds. With Full control this checks the active window. One local capture is discarded without sending it to a model."
-			if not self.prompt("Test access?", message, "Start"):
+			session, expiry, target, remaining = self.pausedChain
+			grant = self.desktop
+			if session != self.current["id"] or time.monotonic() > expiry or grant.target != target:
+				self.pausedChain = None
+				self.showChatStatus("The paused chain expired or the approved target changed.", transient=True)
 				return
-			self.testingInput = True
-			probe = voice.VoiceTurn()
-			probe.probe = True
-
-			def checkWindow() -> None:
-				try:
-					if probe.stop.wait(3) or desktop.revoked.is_set():
-						raise ValueError("Window test cancelled.")
-					window: str = desktop.target or (_desktop.activeWindow() if IS_WINDOWS else desktop.activeWindow())
-					view = _live.View(desktop, window, probe.stop)
-					view.sample(True)
-					if not view.latest:
-						raise ValueError(view.error or "No window image.")
-					probe.status = "Window capture succeeded."
-				except Exception as error:
-					probe.error = str(error)
-				finally:
-					probe.done.set()
-
-			def report() -> None:
-				if not probe.done.is_set():
-					self.root.after(100, report)
-					return
-				self.testingInput = False
-				result: str = probe.error or probe.status
-				if result in ("Listening", "Starting"):
-					result = "No sustained sound detected."
-				self.prompt("Access test", result)
-
-			self.root.after(6000 if choice == 7 else 12000, probe.stop.set)
-			threading.Thread(target=probe.listen if choice == 7 else checkWindow, daemon=True).start()
-			report()
+			detail: str = "\n".join(step["name"] + " " + step["arguments"] for step in remaining)
+			if self.prompt("Resume remaining steps?", "Check the interrupted step yourself. It will not run again.\n\n" + detail, "Resume") and self.desktop is grant and self.current["id"] == session and not self.chatBusy and not grant.revoked.is_set():
+				self.pausedChain = None
+				self.submitDraft("Resume approved desktop steps", remaining)
+		elif choice in (7, 8, 11):
+			self.testAccess(choice)
 		elif choice in (1, 2):
 			if not self.desktop:
 				self.showChatStatus("Enable Desktop first. Pointer settings last for this grant.", transient=True)
@@ -2148,7 +2269,7 @@ class Composer:
 			if not self.desktop:
 				self.showChatStatus("Enable Desktop first.", transient=True)
 				return
-			level: int | None = self.popup(event.x_root, event.y_root, ["Sensitive (5 px)", "Normal (10 px)", "Relaxed (16 px)", "Controller (32 px)"], 1)
+			level: int | None = self.popup(event.x_root, event.y_root, ["Sensitive (5 px)", "Normal (10 px)", "Relaxed (16 px)", "Controller (adaptive drift)"], 1)
 			if level is not None:
 				self.desktop.drift = (5, 10, 16, 32)[level]
 		elif choice == 6:
@@ -2161,6 +2282,7 @@ class Composer:
 
 	def toggleDesktop(self) -> None:
 		if self.desktop:
+			self.stopTalk()
 			self.disableDesktop()
 			self.storeControl("desktop_full", False)
 			if self.chatBusy:
@@ -2236,6 +2358,9 @@ class Composer:
 		def emergency(grant: _desktop.Grant) -> None:
 			if self.desktop is grant:
 				self.stopEvent.set()
+				self.pausedChain = getattr(grant, "checkpoint", None)
+				if self.pausedChain:
+					self.events.put(("chat_delta", (grant.session, "activity", "Chain paused. Re-enable Desktop and right-click it to review remaining steps within 90 seconds.")))
 				self.events.put(("desktop_stop", grant))
 
 		try:

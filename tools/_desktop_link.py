@@ -30,6 +30,8 @@ def exchange(line: str) -> dict:
 	if not line:
 		raise ValueError("Desktop helper stopped. Check the desktop dependencies and session.")
 	data: dict = json.loads(line)
+	if "cancelled" in data:
+		raise coding_tools.Cancelled(data["cancelled"])
 	if "error" in data:
 		raise ValueError(data["error"])
 	return data
@@ -229,12 +231,12 @@ class AutomaticGrant(LinkedGrant):
 			probe: dict = {"op": "application", "app": query.casefold()}
 			if platform and rest.strip().casefold() in _phrases.FOLDERS:
 				query = rest.strip()
-			elif not platform and query.casefold() in _phrases.FOLDERS:
+			elif not platform and (query.casefold() in _phrases.FOLDERS or query.casefold() in ("browser", "file explorer")):
 				platform = "linux" if "@" in self.activeWindow() else "windows"
 			elif platform:
 				# Windows Terminal and similar menu entries include the platform in their name.
 				backend: LinkedGrant = self.linux if platform == "linux" else self
-				if not backend.request(probe, stop)["rank"]:
+				if rest.strip().casefold() == "browser" or not backend.request(probe, stop)["rank"]:
 					query = rest.strip()
 			else:
 				windowsRank: int = self.request(probe, stop)["rank"]
@@ -348,6 +350,15 @@ def serve() -> None:
 					from tools._safety import describe
 					respond({"target": describe(grant if host else linux, request["args"], stop, True)})
 					continue
+				if name == "focus_marker":
+					key: str = request["window"]
+					if host:
+						grant.activate({"window": key}, stop)
+					else:
+						linux.window(key)
+						linux.activate(key)
+					respond({"ok": True})
+					continue
 				if name == "frame":
 					from tools._live import capture
 					frame: bytes = capture(grant if host else linux, request["window"], stop)
@@ -430,6 +441,8 @@ def serve() -> None:
 						args["_reviewed"] = request["reviewed"]
 					reply["result"] = linux.execute(name, args, reply, request["follow"])
 				respond(reply)
+			except coding_tools.Cancelled as error:
+				respond({"cancelled": str(error)})
 			except Exception as error:
 				respond({"error": str(error)})
 	finally:

@@ -21,6 +21,7 @@ def run(path: Path, args: dict, stop: threading.Event, snapshots: dict[Path, byt
 	import uiautomation as auto
 	import win32api
 	import win32gui
+	from .. import _outcome
 
 	grant = args["_desktop"]
 	if args.get("_reviewed"):
@@ -78,6 +79,8 @@ def run(path: Path, args: dict, stop: threading.Event, snapshots: dict[Path, byt
 	if "x" not in args or "y" not in args:
 		raise ValueError("Specify both x and y or an accessible control.")
 
+	grant.activate(args, stop)
+	before: int = 0 if args.get("expect") else _outcome.observe(grant, args, stop)
 	for index in range(2 if args.get("double") else 1):
 		if index:
 			stop.wait(0.06)
@@ -98,10 +101,12 @@ def run(path: Path, args: dict, stop: threading.Event, snapshots: dict[Path, byt
 						evidence = " Expected control is visible."
 						break
 				else:
-					evidence = " Expected control not found. Inspect before taking another action."
+					raise ValueError("Expected control not found.")
 		except Exception as error:
 			grant.check(stop)
-			return f"Click sent. Verification unavailable: {error}"
+			raise _outcome.Cancelled(f"Click sent once. Verification failed. {error}") from error
+	else:
+		evidence = _outcome.verify(grant, args, stop, before)
 
 	if win32gui.GetWindowText(hwnd) == "Calculator":
 		if stop.wait(0.15):
@@ -120,4 +125,4 @@ def run(path: Path, args: dict, stop: threading.Event, snapshots: dict[Path, byt
 		expression: str = display.get("CalculatorExpression") or "unavailable"
 		result: str = display.get("CalculatorResults") or "unavailable"
 		return f"Click sent.{evidence} Expression: {expression}\nDisplay: {result}\nCheck against the requested calculation. If incorrect, clear and re-enter. Do not repeat equals."
-	return "Click sent." + (evidence or " Verify the result.")
+	return "Click sent." + evidence

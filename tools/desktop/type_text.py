@@ -11,6 +11,7 @@ PARAMETERS: dict = {
 
 def run(path: Path, args: dict, stop: threading.Event, snapshots: dict[Path, bytes]) -> str:
 	import uiautomation as auto
+	from ..coding_tools import Cancelled
 
 	grant = args["_desktop"]
 	text: str = args["text"]
@@ -42,4 +43,13 @@ def run(path: Path, args: dict, stop: threading.Event, snapshots: dict[Path, byt
 			if dictation and not 0xD800 <= unit <= 0xDBFF:
 				if stop.wait(0.04):
 					grant.check(stop)
+		if dictation and pattern:
+			for _ in range(5):
+				grant.window(args, stop, True)
+				if not focused.HasKeyboardFocus or focused.IsPassword:
+					raise Cancelled("Field changed after typing. Check the text before continuing.")
+				if text in pattern.Value:
+					return f"Verified {len(text)} characters in the focused field."
+				stop.wait(0.1)
+			raise Cancelled("Could not confirm the dictated text. Check the field before continuing.")
 	return f"Sent {len(text)} characters."

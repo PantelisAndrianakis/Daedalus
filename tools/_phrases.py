@@ -13,6 +13,11 @@ KEYS: dict[str, str] = {
 	"save as": "Ctrl+Shift+S", "focus address bar": "Ctrl+L", "new window": "Ctrl+N",
 }
 ALIASES: dict[str, str] = {
+	"显示编号": "show numbers", "顯示編號": "show numbers", "隐藏编号": "hide numbers", "隱藏編號": "hide numbers",
+	"再滚动一点": "a little more", "再滾動一點": "a little more", "再捲動一點": "a little more",
+	"向下滾動": "scroll down", "向上滾動": "scroll up", "向下捲動": "scroll down", "向上捲動": "scroll up",
+	"open files": "open file explorer", "open file manager": "open file explorer", "open default browser": "open browser",
+	"open vs code": "open visual studio code", "open the browser": "open browser",
 	"a bit more": "a little more",
 	"go to the next tab": "next tab", "go to the previous tab": "previous tab", "switch to the next tab": "next tab",
 	"switch to the previous tab": "previous tab", "open a tab": "new tab", "close this tab": "close tab",
@@ -46,6 +51,15 @@ POLITE: re.Pattern = re.compile(r"^(?:hey daedalus[, ]+|daedalus[, ]+)?(?:(?:cou
 def normalize(text: str) -> str:
 	command: str = POLITE.sub("", text.strip(), count=1)
 	key: str = command.rstrip(".!?").casefold()
+	if key.startswith(("按", "点", "點", "指出")):
+		arrow: re.Match | None = re.fullmatch(r"按下?向?([左右上下])[键鍵]", key)
+		if arrow:
+			return "press " + {"左": "left", "右": "right", "上": "up", "下": "down"}[arrow[1]]
+		badge: re.Match | None = re.fullmatch(r"[点點][击擊][编編][号號]\s*([0-9]{1,2})", key)
+		if badge:
+			return "click number " + badge[1]
+		if key.startswith("指出"):
+			return "point to " + command[2:].rstrip(".!?。").removesuffix("按钮").removesuffix("按鈕").strip()
 	if key in ALIASES:
 		return ALIASES[key]
 	for prefix, action in PREFIXES.items():

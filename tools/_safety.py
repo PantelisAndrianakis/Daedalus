@@ -5,12 +5,13 @@ import io
 import os
 import subprocess
 import threading
+import time
 from typing import Any
 
 def reviewLevel(name: str, args: dict, mode: str) -> str:
 	if name in ("list_windows", "inspect_window", "verify_ui", "wait_for"):
 		return ""
-	if name == "screenshot" and (args.get("clipboard") or "record" in args):
+	if name == "screenshot" and (args.get("clipboard") or "record" in args or args.get("visualFallback")):
 		return "manual"
 	if name == "click" and ("number" in args or args.get("cursor")):
 		return "preview"
@@ -25,6 +26,8 @@ def reviewLevel(name: str, args: dict, mode: str) -> str:
 		if key not in ("left", "right", "up", "down", "pageup", "pagedown", "tab", "home", "end", "ctrl+tab", "ctrl+shift+tab", "ctrl++", "ctrl+-", "ctrl+0", "ctrl+f"):
 			return "manual"
 	if name == "browser_action" and args["action"] in ("close", "search", "navigate", "youtube"):
+		return "manual"
+	if name == "open_application" and args.get("app", "").casefold() not in ("calculator", "notepad", "kate", "browser", "chrome", "edge", "file explorer"):
 		return "manual"
 	if mode == "every" or name == "open_application":
 		return "voice"
@@ -81,8 +84,11 @@ def describe(desktop: Any, args: dict, stop: threading.Event, image: bool) -> di
 			desktop.guard()
 			_, px, py = desktop.input.position(desktop.input.focused(int(key.partition("@")[0])))
 			x, y = px - left, py - top
+	if os.name != "nt" and desktop.input.wayland and not identity and "number" not in args:
+		node = desktop.atPoint(left + x, top + y)
+		identity = list(node.address)
+		label = str(node.property("Name"))
 	if "number" in args:
-		import time
 		saved = getattr(desktop, "numbered", None)
 		if not saved or saved[0] != key or time.monotonic() > saved[1] or not 1 <= args["number"] <= len(saved[2]):
 			raise ValueError("Say show numbers again.")
@@ -128,6 +134,8 @@ class Takeover:
 		self.anchor: tuple | None = None
 		self.limit: int = 10
 		self.syntheticEscape: bool = False
+		self.origin: tuple | None = None
+		self.lastMove: float = 0
 		self.lock = threading.RLock()
 		if os.name != "nt" and not source.wayland:
 			self.escape = source.x.XKeysymToKeycode(source.display, 0xff1b)
@@ -150,6 +158,8 @@ class Takeover:
 					return
 				self.limit = limit
 				self.anchor = self.read()[0]
+				self.origin = self.anchor
+				self.lastMove = time.monotonic()
 
 	def taken(self) -> bool:
 		with self.lock:
@@ -161,4 +171,14 @@ class Takeover:
 				return True
 			if escape and not self.syntheticEscape:
 				return True
-			return max(abs(point[0] - self.anchor[0]), abs(point[1] - self.anchor[1])) > self.limit
+			distance: int = max(abs(point[0] - self.anchor[0]), abs(point[1] - self.anchor[1]))
+			if self.limit != 32 or not self.origin:
+				return distance > self.limit
+			if max(abs(point[0] - self.origin[0]), abs(point[1] - self.origin[1])) > 64:
+				return True
+			now: float = time.monotonic()
+			if distance and distance <= min(16, (now - self.lastMove) * 25):
+				self.lastMove = now
+				self.anchor = point
+				return False
+			return distance > 16

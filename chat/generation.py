@@ -752,7 +752,31 @@ class ChatGeneration:
 						elif target:
 							step["arguments"] = json.dumps(json.loads(step["arguments"]) | target)
 
-						output: str = coding_tools.execute(step, approve, self.stopEvent, {}, session, runtime)
+						desktop.checkpoint = None
+						# Never replay an in-flight action or skip a condition that guards a later step.
+						if index + 1 < total and name in ("click", "type_text", "press_key", "scroll", "browser_action"):
+							remaining: list[dict] = []
+							for pending in desktopCalls[index + 1:]:
+								values: dict = json.loads(pending["arguments"])
+								if pending["name"] in _desktop.FULL_COMMANDS or "number" in values or values.get("cursor"):
+									remaining.clear()
+									break
+								remaining.append(dict(pending, arguments=json.dumps(values | target, ensure_ascii=False)))
+							if remaining:
+								desktop.checkpoint = (session, time.monotonic() + 90, desktop.target, remaining)
+						try:
+							output: str = coding_tools.execute(step, approve, self.stopEvent, {}, session, runtime)
+						except ValueError as error:
+							if name != "point_to" or str(error) != "No matching visible control." or model != LOCAL_MODEL:
+								raise
+							from tools import _markup
+							point: dict = json.loads(step["arguments"])
+							if not point.get("name") or not approve("screenshot", "Use one approved window image with local vision to estimate a marker. No click.", {"visualFallback": True}):
+								raise
+							vision = chatServices(model, self.stopEvent, approve, usage)["read_image"]
+							position: dict = _markup.locate(desktop, point, self.stopEvent, vision)
+							output = coding_tools.execute({"name": "point_to", "arguments": json.dumps(position)}, approve, self.stopEvent, {}, session, runtime)
+						desktop.checkpoint = None
 						if name == "screenshot":
 							output = re.sub(r"(?m)^Captured window .*?$", "", output).strip()
 						emit("content", output + ("\n" if index + 1 < total else ""))
@@ -994,6 +1018,8 @@ class ChatGeneration:
 			finally:
 				if "voiceView" in runtime:
 					runtime["voiceView"].stop.set()
+				if desktop:
+					desktop.checkpoint = None
 				if desktop and desktop.monitoring:
 					try:
 						desktop.monitor(False)

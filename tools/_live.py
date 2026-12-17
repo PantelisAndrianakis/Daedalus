@@ -11,7 +11,7 @@ from typing import Any
 
 from tools import _desktop
 
-def capture(desktop: Any, window: str, stop: threading.Event) -> bytes:
+def capture(desktop: Any, window: str, stop: threading.Event, fullSize: bool = False) -> bytes:
 	if os.name == "nt":
 		from PIL import ImageGrab
 
@@ -20,7 +20,8 @@ def capture(desktop: Any, window: str, stop: threading.Event) -> bytes:
 		desktop.window({"window": window}, stop, True)
 		if not image.getbbox():
 			raise ValueError("The window returned a blank image.")
-		image.thumbnail((1280, 960))
+		if not fullSize:
+			image.thumbnail((1280, 960))
 		buffer = io.BytesIO()
 		image.save(buffer, "PNG")
 		return buffer.getvalue()
@@ -37,7 +38,8 @@ def capture(desktop: Any, window: str, stop: threading.Event) -> bytes:
 			png: bytes = path.read_bytes()
 	else:
 		xid: int = desktop.input.focused(int(window.partition("@")[0]))
-		png = subprocess.check_output(["import", "-window", str(xid), "-resize", "1280x960>", "png:-"], timeout=5)
+		size: list[str] = [] if fullSize else ["-resize", "1280x960>"]
+		png = subprocess.check_output(["import", "-window", str(xid), *size, "png:-"], timeout=5)
 	desktop.check()
 	if desktop.activeWindow() != window:
 		raise ValueError("The shared window lost focus.")

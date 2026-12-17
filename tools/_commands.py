@@ -7,7 +7,7 @@ KEYS: dict[str, str] = {
 	"select to the start of the line": "Shift+Home", "select to the end of the line": "Shift+End", "copy selection": "Ctrl+C",
 	"address bar": "Ctrl+L", "last tab": "Ctrl+9", "switch to last tab": "Ctrl+9", "reopen the last tab": "Ctrl+Shift+T",
 }
-STARTS: tuple = (*KEYS, "press", "right click", "right-click", "switch apps", "hide numbers", "record", "copy screenshot", "copy screen", "wait", "expect", "a bit more", "single click")
+STARTS: tuple = (*KEYS, "press", "right click", "right-click", "switch apps", "hide numbers", "record", "copy screenshot", "copy screen", "wait", "expect", "a bit more", "single click", "attach screenshot", "draw box", "draw line", "copy region", "copy box", "copy line")
 ORDINALS: tuple[str, ...] = ("first", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth", "ninth")
 UNITS: list[str] = "zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen".split()
 NUMBERS: dict[str, int] = {word: index for index, word in enumerate(UNITS)}
@@ -23,6 +23,14 @@ def number(text: str, limit: int) -> int:
 	return value
 
 def parse(command: str, key: str) -> tuple[str, dict] | None:
+	if key.startswith(("copy region ", "draw box ", "draw line ", "copy box ", "copy line ")):
+		match: re.Match | None = re.fullmatch(r"(?:copy|draw) (region|box|line) (?:from )?(\d{1,5}) (\d{1,5}) (?:to )?(\d{1,5}) (\d{1,5})", key)
+		if not match:
+			raise ValueError("Give two points, for example draw box 10 20 to 300 400.")
+		points: dict = {"shape": match[1], "x": int(match[2]), "y": int(match[3]), "right": int(match[4]), "bottom": int(match[5])}
+		if key.startswith("draw "):
+			return "point_to", points
+		return "screenshot", points | {"clipboard": True}
 	if key in KEYS:
 		return "press_key", {"key": KEYS[key]}
 	if key in ("switch apps", "press alt+tab", "press alt tab"):
@@ -68,7 +76,7 @@ def parse(command: str, key: str) -> tuple[str, dict] | None:
 		return "inspect_window", {"hide": True}
 	if key.startswith("record "):
 		return "screenshot", {"record": number(key[7:].removesuffix(" seconds").removesuffix(" second"), 15)}
-	if key in ("copy screenshot", "copy screen", "copy screenshot to clipboard"):
+	if key in ("copy screenshot", "copy screen", "copy screenshot to clipboard", "screenshot", "take a screenshot"):
 		return "screenshot", {"clipboard": True}
 	if key == "wait":
 		return "wait_for", {"pause": True}

@@ -27,6 +27,15 @@ def run(path: Path, args: dict, stop: threading.Event, snapshots: dict[Path, byt
 		raise ValueError("Name an installed application.")
 	aliases: dict[str, str] = {"chrome": "google chrome", "edge": "microsoft edge", "explorer": "file explorer", "note pad": "notepad"}
 	key = aliases.get(key, key)
+	if key == "browser":
+		buffer = ctypes.create_unicode_buffer(32768)
+		length: ctypes.c_ulong = ctypes.c_ulong(len(buffer))
+		if ctypes.windll.shlwapi.AssocQueryStringW(0x1000, 2, "https", "open", buffer, ctypes.byref(length)):
+			raise ValueError("Set a default HTTPS browser in Windows Settings.")
+		browsers: dict[str, str] = {"chrome.exe": "google chrome", "msedge.exe": "microsoft edge", "firefox.exe": "firefox", "brave.exe": "brave", "vivaldi.exe": "vivaldi", "opera.exe": "opera"}
+		key = browsers.get(Path(buffer.value).name.casefold(), "")
+		if not key:
+			raise ValueError("Say the installed name of your default browser.")
 	pythoncom.CoInitialize()
 	try:
 		shell = Dispatch("Shell.Application")

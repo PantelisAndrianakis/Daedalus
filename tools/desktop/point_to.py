@@ -9,6 +9,10 @@ PARAMETERS: dict = {
 	"id": ("string?", "Automation ID"),
 	"x": ("integer?", "Client x coordinate"),
 	"y": ("integer?", "Client y coordinate"),
+	"shape": ("string?", "Temporary box or line inside the approved window"),
+	"right": ("integer?", "Second x coordinate"),
+	"bottom": ("integer?", "Second y coordinate"),
+	"relative": ("boolean?", "Use coordinates from 0 to 999 relative to the approved window"),
 	"label": ("string?", "Short plain text to display"),
 }
 
@@ -20,6 +24,12 @@ def run(path: Path, args: dict, stop: threading.Event, snapshots: dict[Path, byt
 	grant = args["_desktop"]
 	label: str = args.get("label", "")
 	hwnd: int = grant.activate(args, stop)
+	if args.get("shape"):
+		from .._markup import overlay
+		return overlay(grant, args, stop, hwnd)
+	if args.get("relative"):
+		_, _, width, height = win32gui.GetClientRect(hwnd)
+		args.update(x=args["x"] * width // 1000, y=args["y"] * height // 1000)
 	if args.get("name") or args.get("id"):
 		name: str = args.get("name", "").casefold()
 		match: dict | None = None
@@ -37,6 +47,9 @@ def run(path: Path, args: dict, stop: threading.Event, snapshots: dict[Path, byt
 			raise ValueError("No matching visible control.")
 		args.update(x=match["x"], y=match["y"])
 		label = label or match["name"]
+	elif label and "x" not in args and "y" not in args:
+		_, _, width, height = win32gui.GetClientRect(hwnd)
+		args.update(x=width // 2, y=height // 2)
 	elif "x" not in args or "y" not in args:
 		raise ValueError("Specify a control or both coordinates.")
 
