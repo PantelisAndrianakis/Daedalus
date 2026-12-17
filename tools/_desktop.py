@@ -86,7 +86,7 @@ WEBSITES: dict[str, str] = {
 	"reddit": "www.reddit.com",
 }
 EXTRA_STARTS: str = "|".join(re.escape(word.rstrip()) for word in (*_commands.STARTS, *_phrases.ALIASES, *_phrases.PREFIXES, *_phrases.FOLLOW, "double click", "please", "show numbers"))
-COMMAND_SEPARATOR: re.Pattern = re.compile(r'"[^"]*"|“[^”]*”|((?:,?\s+(?:and then|then|and|μετά|και μετά|luego|puis|dann)|,)\s+)(?=(?:open|launch|switch to|click|press [^,\r\n]{1,80}? button|type|point to|label|scroll up|scroll down|show controls|take a screenshot|screenshot|go to|search (?:you ?tube )?for|' + EXTRA_STARTS + "|" + "|".join(VOICE_KEYS) + "|" + "|".join(BROWSER_COMMANDS) + r')\b)', re.IGNORECASE)
+COMMAND_SEPARATOR: re.Pattern = re.compile(r'"[^"]*"|“[^”]*”|((?:,?\s+(?:and then|then|and|μετά|και μετά|luego|puis|dann)|,)\s+)(?=(?:[点點][击擊][编編][号號]\s*[0-9一二三四五六七八九十]+|open|launch|switch to|click|press [^,\r\n]{1,80}? button|type|point to|label|scroll up|scroll down|show controls|take a screenshot|screenshot|go to|search (?:you ?tube )?for|' + EXTRA_STARTS + "|" + "|".join(VOICE_KEYS) + "|" + "|".join(BROWSER_COMMANDS) + r')\b)', re.IGNORECASE)
 
 def websiteHost(text: str) -> str:
 	if not text.isascii() or not text.isprintable():

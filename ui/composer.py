@@ -20,7 +20,7 @@ from pathlib import Path
 from tkinter import font, ttk
 
 from PIL import Image, ImageDraw, ImageTk
-from tools import _desktop, _live, _logs, _plugin_turn, _workflows
+from tools import _bar_key, _desktop, _live, _logs, _plugin_turn, _workflows
 
 from chat import recall
 from chat.attachments import attachmentPreview
@@ -56,8 +56,8 @@ Run workflow find with a phrase | /workflow list | /workflow delete find
 Keys
 Enter sends, Shift+Enter starts a new line
 Click the speaker to listen and send after a pause. Click again or press Escape to stop voice chat.
-Right-click the speaker for recognition and reply languages or to interrupt replies with headphones. With a local vision model and Desktop enabled, use Screen off to start sharing while speaking.
-Right-click Desktop for diagnostics, pointer tolerance and global activation. The default floating bar shortcut is Ctrl+Shift+Space.
+Right-click the speaker for languages, interruption with headphones or optional cloud voice sessions. With a local vision model and Desktop enabled, use Screen off to start sharing while speaking.
+Right-click Desktop for diagnostics, pointer tolerance and global activation. The default floating bar shortcut is Ctrl+Shift+Space. Say “copy desktop” only when you want to copy every display after manual approval.
 Say "show numbers" then "click 2" within 20 seconds. After scrolling try "a little more". After pointing to a control say "click that".
 Try "next tab", "zoom in", "find on page", "double click", "bold the selection" or "open downloads".
 Up and Down recall your earlier messages
@@ -145,11 +145,12 @@ class Composer:
 		if self.liveConversation:
 			grant = self.desktop
 			if not grant or not grant.target:
-				self.showChatStatus("Choose Desktop > One window before starting Gemini Live to share a window.", transient=True)
+				self.showChatStatus("Choose Desktop > One window before starting live voice to share a window.", transient=True)
 				return
-			if not self.prompt("Share one window with Google?", "Google receives images of the approved window about once a second, including private information. Focus it within three seconds. Losing focus ends sharing.", "Share"):
+			provider: str = self.liveConversation.provider
+			if not self.prompt(f"Share one window with {provider}?", f"{provider} receives images of the approved window about once a second, including private information. Focus it within three seconds. Losing focus ends sharing.", "Share"):
 				return
-			if not self.liveConversation or self.desktop is not grant or grant.revoked.is_set():
+			if not self.liveConversation or self.liveConversation.provider != provider or self.desktop is not grant or grant.revoked.is_set():
 				return
 			self.sharing = threading.Event()
 			view = _live.View(grant, grant.target, self.sharing)
@@ -169,6 +170,9 @@ class Composer:
 
 	def stopTalk(self) -> None:
 		if self.liveConversation:
+			actions = self.liveConversation.actions
+			if actions:
+				actions.cancel.set()
 			self.liveConversation.stop.set()
 			self.liveConversation = None
 			self.viewButton.configure(text="Screen off")
@@ -239,7 +243,38 @@ class Composer:
 				return
 			if self.liveView and self.liveView.error:
 				self.toggleView()
-				self.showChatStatus("Window sharing ended. Gemini Live microphone remains on.", transient=True)
+				self.showChatStatus("Window sharing ended. Live microphone remains on.", transient=True)
+			live = self.liveConversation
+			if live.toolsDisabled:
+				live.toolsDisabled = False
+				self.showChatStatus("Live connection interrupted. Reconnecting audio only. Restart to allow desktop requests.", transient=True)
+			actions = live.actions
+			if actions and (self.planning or self.desktop is not actions.grant or self.current["id"] != actions.session):
+				self.stopTalk()
+				return
+			if actions and not actions.pending.empty():
+				cancel, expiry, description, decision = actions.pending.get_nowait()
+				if not cancel.is_set() and time.monotonic() < expiry:
+					window = self.dialog("Review live command")
+					ttk.Label(window, text=live.provider + " requests one action. Only status is shared.\n\n" + description, wraplength=460, justify="left").pack(padx=22, pady=12)
+					def finish(approved: bool) -> None:
+						if window.winfo_exists():
+							window.destroy()
+							decision.put(approved and self.liveConversation is live and self.desktop is actions.grant and not self.planning and not self.chatBusy and self.current and self.current["id"] == actions.session and not live.stop.is_set())
+					def checkReview() -> None:
+						if cancel.is_set() or time.monotonic() >= expiry or self.liveConversation is not live:
+							finish(False)
+						else:
+							window.after(100, checkReview)
+					deny = ttk.Button(window, text="Decline", command=lambda: finish(False))
+					deny.pack(side="left", padx=22, pady=16)
+					ttk.Button(window, text="Allow once", command=lambda: finish(True)).pack(side="right", padx=22)
+					window.protocol("WM_DELETE_WINDOW", lambda: finish(False))
+					window.bind("<Escape>", lambda event: finish(False))
+					window.after(100, checkReview)
+					self.talkTimer = self.root.after(100, self.pollTalk)
+					self.showDialog(window, deny)
+					return
 			self.talkTimer = self.root.after(100, self.pollTalk)
 			return
 		if self.reviewWindow:
@@ -695,14 +730,12 @@ class Composer:
 		self.desktopButton.bind("<Button-3>", self.desktopOptions)
 		self.commandBar: tk.Toplevel | None = None
 		self.barKey: subprocess.Popen | None = None
-		self.barKeys: tuple = ("Space", "F8", "F9", "F10")
-		self.barShortcut: str = self.settings.get("bar_shortcut", "Space")
-		if self.barShortcut not in self.barKeys:
-			self.barShortcut = "Space"
+		self.barBinding: tuple | None = None
 		self.pausedChain: tuple | None = None
-		for key in self.barKeys:
-			symbol: str = "space" if key == "Space" else key
-			self.root.bind(f"<Control-Shift-{symbol}>", lambda event, choice=key: self.showBar() if self.barShortcut == choice else None, add="+")
+		try:
+			self.bindBarKey(str(self.settings.get("bar_shortcut", "Space")))
+		except ValueError:
+			self.bindBarKey("Space")
 		if not IS_WINDOWS:
 			self.root.bind("<Control-Shift-F12>", lambda event: self.toggleDesktop() if self.desktop else None, add="+")
 		self.goalButton: ttk.Button = ttk.Button(context, text="Goal: Off", style="Tool.TButton", cursor="hand2", command=self.toggleGoal)
@@ -918,17 +951,24 @@ class Composer:
 		self.sendingVoice: bool = False
 		self.testingInput: bool = False
 		def interruptMode(event: tk.Event) -> None:
-			choice: int | None = self.popup(event.x_root, event.y_root, ["Wait for spoken replies", "Interrupt by speaking (headphones only)", "Recognition language", "Reply language", "Start Gemini Live (cloud)"], int(self.interruptSpeech))
-			if choice == 4:
+			choice: int | None = self.popup(event.x_root, event.y_root, ["Wait for spoken replies", "Interrupt by speaking (headphones only)", "Recognition language", "Reply language", "Start Gemini Live (cloud)", "Start OpenAI Realtime (cloud)", "Start OpenRouter Live (cloud)"], int(self.interruptSpeech))
+			if choice in (4, 5, 6):
+				provider: str = tuple(live_voice.KEYS)[choice - 4]
+				credential: str = live_voice.KEYS[provider]
 				if self.talkDraft is not None or self.testingInput or self.recorder or self.transcribing or self.chatBusy or self.pendingSend or not self.current or voice.speaking():
-					self.showChatStatus("Stop voice chat and pending work before starting Gemini Live.", transient=True)
+					self.showChatStatus("Stop voice chat and pending work before starting live voice.", transient=True)
 					return
-				if not os.environ.get("GEMINI_API_KEY"):
-					self.prompt("Gemini Live", "Set GEMINI_API_KEY before launching Daedalus to use this optional cloud mode.")
+				if not os.environ.get(credential):
+					self.prompt(provider, f"Set {credential} before launching Daedalus to use this optional cloud mode.")
 					return
-				if not self.prompt("Start Gemini Live?", "Google receives continuous microphone audio until you stop with the speaker or Escape. API charges can apply. Use headphones. Screen sharing requires separate approval. This conversation cannot run desktop commands.", "Start"):
+				if not self.prompt(f"Start {provider}?", f"{provider} and its upstream provider receive continuous microphone audio until you stop with the speaker or Escape. Audio can reconnect twice. API charges can apply. Use headphones. Screen sharing requires separate approval.", "Start"):
 					return
-				self.liveConversation = live_voice.Conversation(self.replyLanguage)
+				grant = self.desktop
+				if grant and (self.planning or not self.prompt("Allow desktop requests?", f"{provider} can propose one desktop command at a time under your active Desktop grant. Each needs manual approval. Only a status goes back to the service. Cancel for voice only.", "Allow requests")):
+					grant = None
+				if self.chatBusy or self.closing or not self.current or (grant and (self.desktop is not grant or grant.revoked.is_set())):
+					return
+				self.liveConversation = live_voice.Conversation(self.replyLanguage, provider, grant)
 				self.talkDraft = self.sendDraft()
 				self.talkMuted = False
 				self.talkButton.configure(image=self.talkImages[True])
@@ -2118,6 +2158,17 @@ class Composer:
 		entry.bind("<Return>", submit)
 		entry.focus_force()
 
+	def bindBarKey(self, shortcut: str) -> None:
+		modifiers, key = _bar_key.shortcutParts(shortcut)
+		symbol: str = key
+		if key == "Space" or (len(key) == 1 and "Shift" not in modifiers):
+			symbol = key.lower()
+		sequence: str = "<" + modifiers.replace("Ctrl", "Control").replace("+", "-") + "-" + symbol + ">"
+		if self.barBinding:
+			self.root.unbind(*self.barBinding)
+		self.barBinding = (sequence, self.root.bind(sequence, lambda event: self.showBar(), add="+"))
+		self.barShortcut = modifiers + "+" + key
+
 	def toggleBarKey(self) -> None:
 		if self.barKey:
 			self.barKey.stdin.close()
@@ -2149,17 +2200,19 @@ class Composer:
 					return
 				if line.strip() == "stop":
 					self.root.after(0, emergency)
+				elif line.strip() == "escape":
+					self.root.after(0, lambda: self.stopTalk() if self.barKey is process and self.talkDraft is not None and not self.reviewWindow and not (self.desktop and self.desktop.monitoring) else None)
 				elif line.strip() == "show":
 					self.root.after(0, lambda: self.showBar() if self.barKey is process else None)
 				else:
-					self.root.after(0, lambda: self.showChatStatus(f"Global Ctrl+Shift+{self.barShortcut} enabled.", transient=True))
+					self.root.after(0, lambda: self.showChatStatus(f"Global {self.barShortcut} enabled.", transient=True))
 			if not self.closing and self.barKey is process:
 				self.root.after(0, unavailable)
 
 		def unavailable() -> None:
 			if self.barKey is process:
 				self.barKey = None
-				self.showChatStatus(f"Global shortcut unavailable. Use Ctrl+Shift+{self.barShortcut} inside Daedalus.", transient=True)
+				self.showChatStatus(f"Global shortcut unavailable. Use {self.barShortcut} inside Daedalus.", transient=True)
 
 		threading.Thread(target=watch, daemon=True).start()
 
@@ -2225,17 +2278,21 @@ class Composer:
 		from ui.desktop_options import diagnostics
 
 		action: str = "Disable" if self.barKey else "Enable"
-		choice: int | None = self.popup(event.x_root, event.y_root, ["Check desktop and voice setup", "Pointer: strict", "Pointer: controller drift up to 4 px", "Floating command bar", action + " global Ctrl+Shift+" + self.barShortcut, "Takeover sensitivity", "Desktop confirmations", "Test microphone", "Test window access", "Command bar shortcut", "Resume interrupted chain", "Practice voice commands"])
+		choice: int | None = self.popup(event.x_root, event.y_root, ["Check desktop and voice setup", "Pointer: strict", "Pointer: controller drift up to 4 px", "Floating command bar", action + " global " + self.barShortcut, "Takeover sensitivity", "Desktop confirmations", "Test microphone", "Test window access", "Command bar shortcut", "Resume interrupted chain", "Practice voice commands"])
 		if choice == 0:
 			self.prompt("Desktop and voice setup", diagnostics())
 		elif choice == 9:
-			selection: int | None = self.popup(event.x_root, event.y_root, ["Ctrl+Shift+" + key for key in self.barKeys], self.barKeys.index(self.barShortcut))
-			if selection is None:
+			selection: str | None = self.prompt("Command bar shortcut", "Use Ctrl+Shift, Ctrl+Alt or Alt+Shift with Space, a letter or F1 through F11.", "Save", self.barShortcut)
+			if not selection:
+				return
+			try:
+				self.bindBarKey(selection)
+			except ValueError as error:
+				self.prompt("Command bar shortcut", str(error))
 				return
 			restart: bool = self.barKey is not None
 			if restart:
 				self.toggleBarKey()
-			self.barShortcut = self.barKeys[selection]
 			self.storeControl("bar_shortcut", self.barShortcut)
 			if restart:
 				self.root.after(250, lambda: self.toggleBarKey() if not self.barKey else None)
@@ -2331,7 +2388,7 @@ class Composer:
 			target = list(windows)[index]
 			description = lang.tr("Allow this chat to inspect and operate {0} ({1})? Ask first and Autonomous still apply.").format(windows[target], target)
 
-		description += "\n\nWindow titles, accessible text and results go to the selected model. Click previews use local window images. Sensitive actions and clicks ask first by default. Right-click Desktop to change confirmations. "
+		description += "\n\nWindow titles, accessible text and results go to the selected model. Click previews and input verification use local window images. Full-desktop captures require manual approval. Sensitive actions and clicks ask first by default. Right-click Desktop to change confirmations. "
 		if host is None:
 			description = "Automatic switching between Linux and Windows host apps\n\n" + description
 			description += "Click Desktop, press Ctrl+Shift+F12 in Daedalus or press Ctrl+Alt+F12 on Windows to revoke both desktops. "

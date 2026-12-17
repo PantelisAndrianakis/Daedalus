@@ -1,6 +1,7 @@
 """Observe pointer displacement and Escape only while desktop work is active."""
 import base64
 import ctypes
+import hashlib
 import io
 import os
 import subprocess
@@ -13,7 +14,17 @@ def reviewLevel(name: str, args: dict, mode: str) -> str:
 		return ""
 	if name == "screenshot" and (args.get("clipboard") or "record" in args or args.get("visualFallback")):
 		return "manual"
-	if name == "click" and ("number" in args or args.get("cursor")):
+	if name == "click" and ("number" in args or args.get("cursor") or "x" in args or "id" in args or args.get("right") or args.get("double")):
+		return "preview"
+	if name == "click" and args.get("button", args.get("name", "")).casefold() not in ("next", "back", "previous", "help", "play", "pause", "mute", "unmute"):
+		return "preview"
+	if name == "close_window" or (name == "press_key" and args.get("key", "").casefold() in ("enter", "delete", "shift+delete", "alt+f4", "ctrl+w", "ctrl+v", "ctrl+enter", "meta+r")):
+		return "manual"
+	if name == "browser_action" and args.get("action") in ("search", "youtube", "navigate", "close"):
+		return "manual"
+	if name == "type_text" and not args.get("dictation"):
+		return "manual"
+	if name == "click" and args.get("expect"):
 		return "preview"
 	if mode == "existing":
 		return ""
@@ -25,8 +36,6 @@ def reviewLevel(name: str, args: dict, mode: str) -> str:
 		key: str = args["key"].casefold()
 		if key not in ("left", "right", "up", "down", "pageup", "pagedown", "tab", "home", "end", "ctrl+tab", "ctrl+shift+tab", "ctrl++", "ctrl+-", "ctrl+0", "ctrl+f"):
 			return "manual"
-	if name == "browser_action" and args["action"] in ("close", "search", "navigate", "youtube"):
-		return "manual"
 	if name == "open_application" and args.get("app", "").casefold() not in ("calculator", "notepad", "kate", "browser", "chrome", "edge", "file explorer"):
 		return "manual"
 	if mode == "every" or name == "open_application":
@@ -64,6 +73,8 @@ def describe(desktop: Any, args: dict, stop: threading.Event, image: bool) -> di
 						raise ValueError("Control is ambiguous or disabled.")
 					identity = list(node.GetRuntimeId())
 					label, x, y = item["name"], item["x"], item["y"]
+			if not identity:
+				raise ValueError("No matching visible control.")
 		elif args.get("cursor") or (args.get("double") and x < 0):
 			desktop.window(args, stop, True)
 			x, y = win32gui.ScreenToClient(hwnd, win32gui.GetCursorPos())
@@ -73,7 +84,9 @@ def describe(desktop: Any, args: dict, stop: threading.Event, image: bool) -> di
 		left, top, width, height = desktop.frame.rect()
 		if "number" not in args and any(field in args for field in ("name", "button", "id")):
 			match = desktop.match(args)
-			if not match or not match[1]["enabled"]:
+			if not match:
+				raise ValueError("No matching visible control.")
+			if not match[1]["enabled"]:
 				raise ValueError("No enabled control matched.")
 			node, item = match
 			identity = list(node.address)
@@ -84,6 +97,9 @@ def describe(desktop: Any, args: dict, stop: threading.Event, image: bool) -> di
 			desktop.guard()
 			_, px, py = desktop.input.position(desktop.input.focused(int(key.partition("@")[0])))
 			x, y = px - left, py - top
+	if args.get("_estimate"):
+		x = x * width // 1000
+		y = y * height // 1000
 	if os.name != "nt" and desktop.input.wayland and not identity and "number" not in args:
 		node = desktop.atPoint(left + x, top + y)
 		identity = list(node.address)
@@ -97,7 +113,13 @@ def describe(desktop: Any, args: dict, stop: threading.Event, image: bool) -> di
 	if not (0 <= x < width and 0 <= y < height):
 		raise ValueError("Cannot verify the click point inside this window.")
 	result: dict = {"window": key, "title": title, "label": label, "identity": identity, "x": int(x), "y": int(y), "width": int(width), "height": int(height)}
-	if image:
+	estimate: bool = bool(args.get("_estimate") or args.get("_reviewed", {}).get("fingerprint"))
+	if estimate:
+		data: bytes = capture(desktop, key, stop)
+		result["fingerprint"] = hashlib.sha256(data).hexdigest()
+		if image:
+			result["png"] = base64.b64encode(data).decode("ascii")
+	elif image:
 		try:
 			result["png"] = base64.b64encode(capture(desktop, key, stop)).decode("ascii")
 		except (OSError, ValueError, subprocess.SubprocessError):
@@ -115,7 +137,7 @@ def preview(grant: Any, args: dict, stop: threading.Event) -> dict:
 			backend = grant.linux
 		result = backend.request({"op": "preview", "args": args}, stop)["target"]
 	png: str = result.pop("png", "")
-	if args.pop("cursor", False) or (args.get("double") and not result["identity"]):
+	if args.pop("_estimate", False) or args.pop("cursor", False) or (args.get("double") and not result["identity"]):
 		args.update(x=result["x"], y=result["y"])
 	args["_reviewed"] = result.copy()
 	if png:

@@ -7,7 +7,7 @@ KEYS: dict[str, str] = {
 	"select to the start of the line": "Shift+Home", "select to the end of the line": "Shift+End", "copy selection": "Ctrl+C",
 	"address bar": "Ctrl+L", "last tab": "Ctrl+9", "switch to last tab": "Ctrl+9", "reopen the last tab": "Ctrl+Shift+T",
 }
-STARTS: tuple = (*KEYS, "press", "right click", "right-click", "switch apps", "hide numbers", "record", "copy screenshot", "copy screen", "wait", "expect", "a bit more", "single click", "attach screenshot", "draw box", "draw line", "copy region", "copy box", "copy line")
+STARTS: tuple = (*KEYS, "tab", "press", "right click", "right-click", "switch apps", "hide numbers", "record", "copy desktop", "copy full screen", "copy screenshot", "copy screen", "wait", "expect", "a bit more", "single click", "attach screenshot", "draw box", "draw line", "copy region", "copy box", "copy line")
 ORDINALS: tuple[str, ...] = ("first", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth", "ninth")
 UNITS: list[str] = "zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen".split()
 NUMBERS: dict[str, int] = {word: index for index, word in enumerate(UNITS)}
@@ -39,7 +39,7 @@ def parse(command: str, key: str) -> tuple[str, dict] | None:
 	if tab and tab[1] in (*ORDINALS, "last"):
 		position: int = 9 if tab[1] == "last" else ORDINALS.index(tab[1]) + 1
 		return "press_key", {"key": "Ctrl+" + str(position)}
-	if key.startswith(("switch to tab ", "go to tab ")):
+	if key.startswith(("switch to tab ", "go to tab ", "tab ")):
 		return "press_key", {"key": "Ctrl+" + str(number(key.partition("tab ")[2], 9))}
 	if key.startswith("press ") and not key.endswith(" button"):
 		shortcut: str = key[6:].removeprefix("the ").removesuffix(" key").removesuffix(" arrow")
@@ -74,6 +74,11 @@ def parse(command: str, key: str) -> tuple[str, dict] | None:
 		return "click", {"number": number(key[13:], 48)}
 	if key == "hide numbers":
 		return "inspect_window", {"hide": True}
+	if key in ("copy desktop", "copy full screen"):
+		return "screenshot", {"entire": True, "clipboard": True}
+	if key.startswith(("record desktop ", "record full screen ")):
+		duration: str = key.removeprefix("record desktop ").removeprefix("record full screen ")
+		return "screenshot", {"entire": True, "record": number(duration.removesuffix(" seconds").removesuffix(" second"), 15)}
 	if key.startswith("record "):
 		return "screenshot", {"record": number(key[7:].removesuffix(" seconds").removesuffix(" second"), 15)}
 	if key in ("copy screenshot", "copy screen", "copy screenshot to clipboard", "screenshot", "take a screenshot"):
@@ -84,9 +89,13 @@ def parse(command: str, key: str) -> tuple[str, dict] | None:
 		return "wait_for", {"name": command[9:].strip(), "seconds": 4, "required": True}
 	if key.startswith("expect "):
 		return "verify_ui", {"name": command[7:].strip(), "required": True}
-	scroll = re.fullmatch(r"scroll (up|down) ([0-9]+|a little)", key)
+	scroll = re.fullmatch(r"scroll (up|down) ([0-9]+|a (?:little(?: bit)?|bit)(?: more)?|more|again)", key)
 	if scroll:
-		amount: int = 200 if scroll[2] == "a little" else number(scroll[2], 3000)
+		amount: int = 600
+		if scroll[2].startswith("a "):
+			amount = 200
+		elif scroll[2].isdigit():
+			amount = number(scroll[2], 3000)
 		return "scroll", {"steps": (1 if scroll[1] == "up" else -1) * ((amount + 199) // 200)}
 	if key.startswith(("open ", "launch ")):
 		app: str = command.partition(" ")[2].removeprefix("up ").removeprefix("the ").removesuffix(" app")

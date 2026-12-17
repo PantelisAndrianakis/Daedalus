@@ -475,12 +475,18 @@ def _execute(call: dict, approve: Callable[[str, str], bool], stop: threading.Ev
 	if name == "blender_script":
 		detail += "\n\nRuns Python in Blender with access to files, processes and network services."
 	if name == "screenshot":
+		if args.get("entire"):
+			if grant.target or not (services.get("desktopApproval") is approve or services.get("approvedDisplay")):
+				raise ValueError("All-display capture requires Full control and manual approval.")
+			if "shape" in args or "question" in args or bool(args.get("clipboard")) == ("record" in args):
+				raise ValueError("Choose only clipboard or recording for the full desktop.")
+			detail += "\n\nAll displays on this desktop, including private windows and notifications, will be captured."
 		if "shape" in args and (not args.get("clipboard") or not all(field in args for field in ("x", "y", "right", "bottom"))):
 			raise ValueError("Choose clipboard and both points for markup.")
 		if "record" in args:
-			detail += "\n\nSave a silent window recording in Videos/Daedalus."
+			detail += "\n\nSave a silent recording in Videos/Daedalus."
 		elif args.get("clipboard"):
-			detail += "\n\nReplace the clipboard with the approved window image."
+			detail += "\n\nReplace the clipboard with the approved image."
 		else:
 			detail += "\n\nAttach a PNG to this conversation. Only local vision receives the pixels. The selected chat provider receives any analysis."
 

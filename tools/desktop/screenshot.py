@@ -5,6 +5,7 @@ NAME: str = "screenshot"
 DESCRIPTION: str = "Save an approved window PNG locally. Optional question uses local vision only."
 PARAMETERS: dict = {
 	"window": ("string?", "ID from list_windows, required in Full control"),
+	"entire": ("boolean?", "All displays on this desktop. Requires Full control and manual approval."),
 	"record": ("integer?", "Record 1 to 15 seconds without audio"),
 	"shape": ("string?", "Clipboard only. Crop region or draw box or line in window pixels"),
 	"x": ("integer?", "First x"),

@@ -10,6 +10,7 @@ PARAMETERS: dict = {
 
 def run(path: Path, args: dict, stop: threading.Event, snapshots: dict[Path, bytes]) -> str:
 	import win32api
+	from .. import _outcome
 
 	grant = args["_desktop"]
 	shortcut: str = args["key"].strip().lower()
@@ -38,6 +39,8 @@ def run(path: Path, args: dict, stop: threading.Event, snapshots: dict[Path, byt
 		grant.window(args, stop, True)
 	else:
 		grant.activate(args, stop)
+	observable: bool = not args.get("_foreground") and shortcut not in ("ctrl+s", "alt+tab", "alt+f4", "ctrl+w", "ctrl+n", "ctrl+shift+s", "ctrl+p", "esc", "escape") and "meta" not in keys
+	before: tuple = _outcome.observe(grant, args, stop) if observable else ()
 	held: list[int] = []
 	grant.takeover.syntheticEscape = codes[key] == 27
 	try:
@@ -49,4 +52,6 @@ def run(path: Path, args: dict, stop: threading.Event, snapshots: dict[Path, byt
 		for code in reversed(held):
 			win32api.keybd_event(code, 0, 2, 0)
 		grant.takeover.syntheticEscape = False
-	return "Shortcut sent."
+	if observable:
+		return "Shortcut sent." + _outcome.verify(grant, args, stop, before)
+	return "Shortcut sent. Outcome not checked."

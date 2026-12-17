@@ -1,4 +1,4 @@
-"""Export only the approved foreground window. Never fall back to the entire screen."""
+"""Capture only the requested scope. A window failure never expands to the desktop."""
 import io
 import os
 import shutil
@@ -14,10 +14,38 @@ from tools._live import capture
 
 def export(desktop: Any, args: dict, stop: threading.Event) -> str:
 	key: str = args.get("window", desktop.target)
+	entire: bool = args.get("entire", False)
+	if entire and desktop.target:
+		raise ValueError("All-display capture requires Full control.")
+
+	def frameData(fullSize: bool) -> bytes:
+		if not entire:
+			return capture(desktop, key, stop, fullSize)
+		if os.name == "nt":
+			from PIL import ImageGrab
+			desktop.window(args, stop, True)
+			image = ImageGrab.grab(all_screens=True)
+			desktop.window(args, stop, True)
+			if not fullSize:
+				image.thumbnail((1920, 1080))
+			data = io.BytesIO()
+			image.save(data, "PNG")
+			return data.getvalue()
+		desktop.guard()
+		if desktop.input.wayland:
+			with tempfile.TemporaryDirectory() as folder:
+				path = Path(folder, "screen.png")
+				subprocess.run(["spectacle", "-f", "-b", "-n", "-o", str(path)], check=True, timeout=5, stdout=subprocess.DEVNULL)
+				result: bytes = path.read_bytes()
+		else:
+			result = subprocess.check_output(["import", "-window", "root", "png:-"], timeout=5)
+		desktop.guard()
+		return result
+
 	if args.get("clipboard"):
 		if "record" in args:
 			raise ValueError("Choose either recording or clipboard capture.")
-		png: bytes = capture(desktop, key, stop, True)
+		png: bytes = frameData(True)
 		if "shape" in args:
 			from tools._markup import render
 			png = render(png, args)
@@ -39,7 +67,7 @@ def export(desktop: Any, args: dict, stop: threading.Event) -> str:
 			desktop.guard()
 			command: list[str] = ["wl-copy", "--type", "image/png"] if desktop.input.wayland else ["xclip", "-selection", "clipboard", "-t", "image/png", "-i"]
 			subprocess.run(command, input=png, check=True, timeout=4, stdout=subprocess.DEVNULL)
-		return "Copied the approved window to the clipboard."
+		return "Copied the approved capture to the clipboard."
 
 	seconds: int = args["record"]
 	if not 1 <= seconds <= 15:
@@ -59,7 +87,7 @@ def export(desktop: Any, args: dict, stop: threading.Event) -> str:
 				for index in range(seconds * 5):
 					if stop.wait(max(0, start + index / 5 - time.monotonic())):
 						raise ValueError("Recording stopped.")
-					frame: bytes = capture(desktop, key, stop)
+					frame: bytes = frameData(False)
 					if time.monotonic() > start + seconds + 1:
 						raise ValueError("Window capture is too slow for recording.")
 					process.stdin.write(frame)
@@ -70,4 +98,4 @@ def export(desktop: Any, args: dict, stop: threading.Event) -> str:
 				if process.poll() is None:
 					process.kill()
 		clip.rename(output)
-	return f"Saved silent window recording to {output}."
+	return f"Saved silent recording to {output}."

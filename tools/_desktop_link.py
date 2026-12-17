@@ -432,6 +432,7 @@ def serve() -> None:
 				if host:
 					services: dict = {"desktop": grant, "capture": lambda png: reply.update(png=base64.b64encode(png).decode("ascii"))}
 					services["reviewedClick"] = request.get("reviewed")
+					services["approvedDisplay"] = name == "screenshot" and args.get("entire", False)
 					if request["follow"]:
 						services["followWindow"] = reply["follow"]
 					# The parent has already checked the session, plugins and user approval.

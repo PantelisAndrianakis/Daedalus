@@ -655,10 +655,25 @@ class ChatGeneration:
 				if level:
 					options["manual"] = level == "manual"
 					if level == "preview":
-						targetInfo: dict = _safety.preview(desktop, action, self.stopEvent)
+						try:
+							targetInfo: dict = _safety.preview(desktop, action, self.stopEvent)
+						except ValueError as error:
+							controlName: str = action.get("button") or action.get("name", "")
+							if str(error) != "No matching visible control." or not desktopCalls or not controlName or model != LOCAL_MODEL or action.get("double") or action.get("right"):
+								raise
+							from tools import _markup
+							if not review("screenshot", "No accessible match. Use local vision to find " + controlName + "? A separate click preview requires manual approval.", {"visualFallback": True}):
+								return False
+							vision = chatServices(model, self.stopEvent, approve, usage)["read_image"]
+							estimate: dict = _markup.locate(desktop, dict(action, name=controlName), self.stopEvent, vision)
+							action.pop("name", None)
+							action.pop("button", None)
+							action.update(x=estimate["x"], y=estimate["y"], _estimate=True)
+							targetInfo = _safety.preview(desktop, action, self.stopEvent)
+							shown = "Estimated click. Check the marker before allowing this action.\n" + shown
 						label: str = targetInfo["label"]
 						options["image"] = targetInfo.get("image")
-						options["manual"] = not options["image"] or label.casefold() not in ("next", "previous", "back", "play", "pause", "mute", "unmute", "search", "help", "zoom in", "zoom out")
+						options["manual"] = bool(targetInfo.get("fingerprint") or action.get("right") or action.get("double") or not targetInfo["identity"]) or not options["image"] or label.casefold() not in ("next", "previous", "back", "play", "pause", "mute", "unmute", "search", "help", "zoom in", "zoom out")
 						shown = f"Window: {targetInfo['title']}\nTarget: {label or 'coordinates'} ({targetInfo['x']}, {targetInfo['y']})\n" + shown
 				self.events.put(("review", (name, shown, decision, team, options)))
 				# A request that came from Telegram can be approved from there as well as on the PC.
@@ -756,12 +771,19 @@ class ChatGeneration:
 						# Never replay an in-flight action or skip a condition that guards a later step.
 						if index + 1 < total and name in ("click", "type_text", "press_key", "scroll", "browser_action"):
 							remaining: list[dict] = []
+							follow: bool = False
 							for pending in desktopCalls[index + 1:]:
 								values: dict = json.loads(pending["arguments"])
-								if pending["name"] in _desktop.FULL_COMMANDS or "number" in values or values.get("cursor"):
+								if values.get("cycle") or "number" in values or values.get("cursor"):
 									remaining.clear()
 									break
-								remaining.append(dict(pending, arguments=json.dumps(values | target, ensure_ascii=False)))
+								if pending["name"] in _desktop.FULL_COMMANDS:
+									follow = True
+								if follow:
+									values.pop("window", None)
+								else:
+									values.update(target)
+								remaining.append(dict(pending, arguments=json.dumps(values, ensure_ascii=False)))
 							if remaining:
 								desktop.checkpoint = (session, time.monotonic() + 90, desktop.target, remaining)
 						try:

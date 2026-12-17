@@ -80,7 +80,11 @@ def run(path: Path, args: dict, stop: threading.Event, snapshots: dict[Path, byt
 		raise ValueError("Specify both x and y or an accessible control.")
 
 	grant.activate(args, stop)
-	before: int = 0 if args.get("expect") else _outcome.observe(grant, args, stop)
+	if args.get("expect"):
+		with auto.UIAutomationInitializerInThread():
+			if grant.match({"window": args.get("window", grant.target), "name": args["expect"]}, stop):
+				raise ValueError("Expected control already visible. No click sent.")
+	before: tuple = () if args.get("expect") else _outcome.observe(grant, args, stop)
 	for index in range(2 if args.get("double") else 1):
 		if index:
 			stop.wait(0.06)

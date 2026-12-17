@@ -247,16 +247,18 @@ class Desktop:
 			self.guard()
 			if not node.state() & FOCUSED:
 				raise ValueError("Field focus changed.")
+			original: str = info.GetText(0, -1, timeout=1)
+			end: int = offset
 			if info.GetNSelections(timeout=1):
 				offset, end = info.GetSelection(0, timeout=1)
-				original: str = info.GetText(0, -1, timeout=1)
 				self.guard()
 				if not editor.SetTextContents(original[:offset] + text + original[end:], timeout=2):
 					raise ValueError("Could not replace the selection.")
 			elif not editor.InsertText(int(offset), text, len(text.encode("utf-8")), timeout=2):
 				raise ValueError("The focused field refused text input.")
 			self.guard()
-			if not node.state() & FOCUSED or info.GetText(int(offset), int(offset) + len(text), timeout=1) != text:
+			expected: str = original[:offset] + text + original[end:]
+			if expected == original or not node.state() & FOCUSED or info.GetText(0, -1, timeout=1) != expected:
 				raise _outcome.Cancelled("Could not confirm inserted text. Check the field before continuing.")
 			info.SetCaretOffset(int(offset) + len(text), timeout=1)
 			return
@@ -414,8 +416,12 @@ class Desktop:
 			parts: list[str] = shortcut.split("+")
 			if self.target and ("meta" in parts or "alt" in parts or ("ctrl" in parts and parts[-1] in ("esc", "escape"))):
 				raise ValueError("System shortcuts require Full control.")
+			observable: bool = shortcut not in ("ctrl+s", "ctrl+c", "alt+tab", "alt+f4", "ctrl+w", "ctrl+n", "ctrl+shift+s", "ctrl+p", "esc", "escape") and "meta" not in parts
+			before: tuple = _outcome.observe(self, args, self.stop) if observable else ()
 			self.input.key(shortcut, self.keyboardFocus)
-			return "Shortcut sent."
+			if observable:
+				return "Shortcut sent." + _outcome.verify(self, args, self.stop, before)
+			return "Shortcut sent. Outcome not checked."
 		if name == "close_window":
 			self.input.key("alt+f4", self.keyboardFocus)
 			for _ in range(15):
@@ -501,9 +507,41 @@ class Desktop:
 			steps: int = args["steps"]
 			if not 1 <= abs(steps) <= 100:
 				raise ValueError("Choose 1 to 100 wheel steps.")
+			before = _outcome.observe(self, args, self.stop)
 			if self.input.wayland:
 				if "x" in args or "y" in args:
 					raise ValueError("Wayland scrolling uses the focused page.")
+				# Use the accessible range only when the window exposes one unambiguous vertical scroll bar.
+				bars: list[Node] = []
+				for node, role, state in self.walk(self.frame):
+					if role == "scroll bar" and state & ENABLED and state & SHOWING:
+						_, _, barWidth, barHeight = node.rect()
+						if barHeight > barWidth > 0:
+							bars.append(node)
+				if len(bars) == 1:
+					bar: Node = bars[0]
+					try:
+						position: float = float(bar.property("CurrentValue", "Value"))
+						minimum: float = float(bar.property("MinimumValue", "Value"))
+						maximum: float = float(bar.property("MaximumValue", "Value"))
+						increment: float = float(bar.property("MinimumIncrement", "Value"))
+					except dbus.DBusException:
+						increment = 0
+					if increment > 0 and minimum <= position <= maximum:
+						destination: float = min(maximum, max(minimum, position - 3 * steps * increment))
+						if destination == position:
+							raise _outcome.Cancelled("Already at the scroll limit. No input sent.")
+						self.guard()
+						try:
+							bar.obj.Set(PREFIX + "Value", "CurrentValue", dbus.Double(destination, variant_level=1), dbus_interface="org.freedesktop.DBus.Properties", timeout=1)
+							self.guard()
+							if (position - float(bar.property("CurrentValue", "Value"))) * steps > 0:
+								return "Verified scroll direction."
+						except dbus.DBusException as error:
+							if error.get_dbus_name() not in ("org.freedesktop.DBus.Error.PropertyReadOnly", "org.freedesktop.DBus.Error.UnknownProperty"):
+								raise _outcome.Cancelled("Could not confirm scroll. No further input sent.") from error
+						else:
+							raise _outcome.Cancelled("No scroll change detected. No further input sent.")
 				pages, lines = divmod(abs(steps), 3)
 				if lines:
 					for _, role, state in self.walk(self.frame):
@@ -518,11 +556,13 @@ class Desktop:
 					self.input.key("up" if steps > 0 else "down", self.keyboardFocus)
 			else:
 				self.input.pointer(self.input.focused(self.pid), left + x, top + y, steps, self.guard)
-			return "Scroll sent."
+			return "Scroll sent." + _outcome.verify(self, args, self.stop, before)
 
 		if self.input.wayland and not control:
 			control = self.atPoint(left + x, top + y)
-		before: int = 0 if args.get("expect") else _outcome.observe(self, args, self.stop)
+		if args.get("expect") and self.match({"name": args["expect"]}):
+			raise ValueError("Expected control already visible. No click sent.")
+		before: tuple = () if args.get("expect") else _outcome.observe(self, args, self.stop)
 		if control and (self.input.wayland or not args.get("double") and not args.get("right")):
 			self.guard()
 			if not control.state() & ENABLED:
