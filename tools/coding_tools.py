@@ -124,7 +124,7 @@ def register(file: Path, source: bytes, replace: bool = False) -> str:
 
 _discover()
 
-DESKTOP: set[str] = {"list_windows", "open_application", "switch_window", "inspect_window", "point_to", "close_window", "screenshot", "click", "type_text", "press_key", "scroll", "wait_for", "verify_ui", "hold_key", "input_sequence", "gamepad_input", "capture_frames", "detect_stuck", "record_gameplay", "game_playtest"}
+DESKTOP: set[str] = {"list_windows", "open_application", "switch_window", "inspect_window", "point_to", "close_window", "screenshot", "click", "type_text", "press_key", "browser_action", "scroll", "wait_for", "verify_ui", "hold_key", "input_sequence", "gamepad_input", "capture_frames", "detect_stuck", "record_gameplay", "game_playtest"}
 GOALS: set[str] = {"set_goal", "check_goal", "checkpoint", "wait", "retry", "finish_goal"}
 # Tools that run a shell command line.
 SHELLS: set[str] = {"run_command", "run_background", "run_sandboxed"}
@@ -634,7 +634,7 @@ def _execute(call: dict, approve: Callable[[str, str], bool], stop: threading.Ev
 		if args.get("_unchanged"):
 			_, separator, analysis = result.partition("\n")
 			result = "Screenshot unchanged. No new image attached. Correct the input or report the blocker instead of capturing again." + separator + analysis
-		if services and name in ("click", "press_key", "type_text", "scroll", "browser_click", "browser_fill", "browser_open"):
+		if services and name in ("click", "press_key", "browser_action", "type_text", "scroll", "browser_click", "browser_fill", "browser_open"):
 			services["repeatCapture"] = False
 		if plugins:
 			inputs: list[dict] = [hookInput]

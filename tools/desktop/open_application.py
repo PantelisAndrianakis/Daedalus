@@ -9,6 +9,7 @@ PARAMETERS: dict = {
 
 def run(path: Path, args: dict, stop: threading.Event, snapshots: dict[Path, bytes]) -> str:
 	import ctypes
+	import subprocess
 	import time
 	import psutil
 	import pythoncom
@@ -45,7 +46,10 @@ def run(path: Path, args: dict, stop: threading.Event, snapshots: dict[Path, byt
 			executable: str = match.ExtendedProperty("System.Link.TargetParsingPath") or ""
 			before: dict[str, str] = windows()
 		grant.check(stop)
-		match.InvokeVerb()
+		if "_followWindow" in args and Path(executable).name.lower() in ("chrome.exe", "msedge.exe", "brave.exe") and Path(executable).is_absolute():
+			subprocess.Popen([executable, "--new-window", "about:blank"])
+		else:
+			match.InvokeVerb()
 	finally:
 		pythoncom.CoUninitialize()
 

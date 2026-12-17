@@ -39,7 +39,18 @@ VOICE_KEYS: dict[str, str] = {
 	"undo": "Ctrl+Z",
 	"save": "Ctrl+S",
 }
-COMMAND_SEPARATOR: re.Pattern = re.compile(r'"[^"]*"|“[^”]*”|((?:,?\s+(?:and then|then|and)|,)\s+)(?=(?:open|launch|switch to|click|type|point to|label|scroll up|scroll down|show controls|take a screenshot|screenshot|' + "|".join(VOICE_KEYS) + r')\b)', re.IGNORECASE)
+BROWSER_COMMANDS: dict[str, str] = {
+	"new tab": "new",
+	"open a new tab": "new",
+	"open new tab": "new",
+	"close tab": "close",
+	"close the tab": "close",
+	"go back": "back",
+	"go forward": "forward",
+	"refresh": "refresh",
+	"reload": "refresh",
+}
+COMMAND_SEPARATOR: re.Pattern = re.compile(r'"[^"]*"|“[^”]*”|((?:,?\s+(?:and then|then|and)|,)\s+)(?=(?:open|launch|switch to|click|type|point to|label|scroll up|scroll down|show controls|take a screenshot|screenshot|search for|' + "|".join(VOICE_KEYS) + "|" + "|".join(BROWSER_COMMANDS) + r')\b)', re.IGNORECASE)
 
 def localCommands(text: str, window: str | None) -> list[dict]:
 	calls: list[dict] = []
@@ -49,8 +60,14 @@ def localCommands(text: str, window: str | None) -> list[dict]:
 			if not separator[1]:
 				continue
 			part: str = text[start:separator.start()].strip()
-			if part.casefold().startswith("type ") and "then" not in separator[1].casefold():
-				continue
+			if "then" not in separator[1].casefold():
+				if part.casefold().startswith("type "):
+					continue
+				# Keep phrases such as "search for copy and paste" out of the clipboard shortcuts.
+				if part.casefold().startswith("search for "):
+					following: str = text[separator.end():].casefold()
+					if following.startswith(tuple(VOICE_KEYS)):
+						continue
 			call: dict | None = localCommand(part, window)
 			if not call:
 				if not calls:
@@ -73,6 +90,13 @@ def localCommand(text: str, window: str | None = None) -> dict | None:
 	if window is not None and key in VOICE_KEYS:
 		name: str = "press_key"
 		args["key"] = VOICE_KEYS[key]
+	elif window is not None and key in BROWSER_COMMANDS:
+		name = "browser_action"
+		args["action"] = BROWSER_COMMANDS[key]
+	elif window is not None and key.startswith("search for "):
+		name = "browser_action"
+		args["action"] = "search"
+		args["query"] = command[len("search for "):].strip()
 	elif key in ("scroll up", "scroll down"):
 		name = "scroll"
 		args["steps"] = 3 if key == "scroll up" else -3
