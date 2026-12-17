@@ -7,6 +7,7 @@ import signal
 import subprocess
 import tempfile
 import threading
+import wave
 from collections.abc import Callable
 from pathlib import Path
 
@@ -120,6 +121,67 @@ class Recorder:
 			self.process.kill()
 			self.process = None
 
+class VoiceTurn:
+	"""Capture one utterance and release the microphone before running Whisper."""
+	def __init__(self):
+		self.stop: threading.Event = threading.Event()
+		self.done: threading.Event = threading.Event()
+		self.text: str = ""
+		self.error: str = ""
+		self.status: str = "Starting"
+
+	def listen(self) -> None:
+		try:
+			import numpy as np
+			import sounddevice as audio
+
+			# Each block lasts 50 ms. Keep the previous quarter second to preserve soft initial consonants.
+			rate: int = 16000
+			blockSize: int = rate // 20
+			blocks: list[bytes] = []
+			voiced: int = 0
+			quiet: int = 0
+			noise: float = 0.002
+			with audio.InputStream(samplerate=rate, channels=1, dtype="int16", blocksize=blockSize) as stream:
+				self.status = "Listening"
+				while not self.stop.is_set():
+					data, overflow = stream.read(blockSize)
+					if overflow:
+						raise OSError("Microphone audio dropped. Please restart voice chat.")
+					level: float = float(np.linalg.norm(data.astype(np.float32))) / (32768 * blockSize ** 0.5)
+					blocks.append(data.tobytes())
+					if level > max(0.006, noise * 3):
+						voiced += 1
+						quiet = 0
+					else:
+						quiet += 1
+						if not voiced:
+							noise = noise * 0.95 + level * 0.05
+
+					if voiced < 3:
+						if quiet >= 3:
+							voiced = 0
+						if len(blocks) > 8:
+							blocks.pop(0)
+					elif quiet >= 16:
+						break
+					elif len(blocks) >= 60 * 20:
+						raise ValueError("No pause detected for 60 seconds. Voice chat stopped without sending.")
+
+			if self.stop.is_set():
+				return
+			self.status = "Transcribing"
+			with tempfile.TemporaryDirectory() as folder:
+				path: Path = Path(folder, "turn.wav")
+				with wave.open(str(path), "wb") as clip:
+					clip.setparams((1, 2, rate, 0, "NONE", "not compressed"))
+					clip.writeframes(b"".join(blocks))
+				self.text = transcribe(path)
+		except Exception as error:
+			self.error = str(error) or type(error).__name__
+		finally:
+			self.done.set()
+
 def transcribe(path: Path) -> str:
 	"""Speech in path as text. The first call loads the model, downloading it into models/whisper if the download window was skipped."""
 	global _model, _loaded
@@ -176,6 +238,10 @@ def speechText(text: str) -> str:
 	text = re.sub(r"https?://\S+", "link", text)
 	text = re.sub(r"[*_#`>|~]+", " ", text)
 	return " ".join(text.split())[:SPEAK_LIMIT]
+
+def speaking() -> bool:
+	process: subprocess.Popen | None = _speaker
+	return process is not None and process.poll() is None
 
 def hush() -> None:
 	"""Stop what is being read out, if anything."""

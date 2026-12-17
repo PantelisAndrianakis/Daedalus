@@ -1219,7 +1219,10 @@ class ChatGeneration:
 			self.gatewayTurn = ""
 			if self.gateway is not None and "telegram" in conversation:
 				self.gateway.send(conversation["telegram"], reply["content"] or (lang.tr("Failed: {0}").format(value[3]) if value[3] else lang.tr("Stopped.") if self.stopEvent.is_set() else lang.tr("Done, with nothing to say.")))
-		if self.settings.get("speak_replies") and not value[3] and not self.stopEvent.is_set() and reply["content"]:
+		readAloud: bool = self.settings.get("speak_replies") and not self.talkMuted
+		if self.talkDraft is not None:
+			readAloud = conversation is self.current and conversation["id"] == self.talkDraft[0]
+		if readAloud and not value[3] and not self.stopEvent.is_set() and reply["content"]:
 			try:
 				voice.speak(reply["content"], self.settings["speak_voice"])
 			except (OSError, ValueError) as error:

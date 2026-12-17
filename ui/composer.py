@@ -50,6 +50,7 @@ HELP: str = """Commands
 
 Keys
 Enter sends, Shift+Enter starts a new line
+Click the speaker to listen and send after a pause. Click again or press Escape to stop voice chat.
 Up and Down recall your earlier messages
 Ctrl+F or the magnifier finds text in the open chat
 Ctrl+Alt+F12 revokes Desktop Control
@@ -88,10 +89,94 @@ class Composer:
 		self.actionHighlighted = highlighted
 		self.sendButton.itemconfigure("action", image=self.actionImages[self.chatBusy or self.pendingSend is not None, highlighted])
 
+	def toggleTalk(self) -> None:
+		if self.talkDraft is not None:
+			self.stopTalk()
+			return
+		if self.recorder or self.transcribing or self.downloadBusy or self.pendingSend or self.readingDrop:
+			self.showChatStatus("Finish the pending action before starting voice chat.", transient=True)
+			return
+		if self.input.get("1.0", "end-1c") or self.pendingImages or self.pendingDocuments or self.goalArmed:
+			self.showChatStatus("Clear the draft and turn off Goal before starting voice chat.", transient=True)
+			return
+		if not voice.installed() or not voice.modelReady():
+			self.setupVoice()
+			return
+		if not voice.speakCommand():
+			self.showChatStatus(voice.SPEAK_HINT, transient=True)
+			return
+
+		self.talkDraft = self.sendDraft()
+		self.talkPending = None
+		self.talkMuted = False
+		self.talkButton.configure(image=self.talkImages[True])
+		self.pollTalk()
+
+	def stopTalk(self) -> None:
+		if self.talkDraft is None:
+			return
+		self.talkDraft = None
+		self.talkMuted = True
+		if self.pendingSend and self.pendingSend is self.talkPending:
+			self.stopGenerating()
+		self.talkPending = None
+		if self.talkTimer:
+			self.root.after_cancel(self.talkTimer)
+			self.talkTimer = None
+		if self.talkTurn:
+			self.talkTurn.stop.set()
+			self.talkTurn = None
+		voice.hush()
+		self.talkButton.configure(image=self.talkImages[False])
+
+	def pollTalk(self) -> None:
+		self.talkTimer = None
+		if self.talkDraft is None:
+			return
+		if self.closing or not self.current or self.readingDrop or (self.desktop and self.desktop.revoked.is_set()):
+			self.stopTalk()
+			return
+		if not self.pendingSend and self.sendDraft() != self.talkDraft:
+			self.stopTalk()
+			return
+
+		turn: voice.VoiceTurn | None = self.talkTurn
+		if self.chatBusy or self.pendingSend or voice.speaking():
+			if turn:
+				turn.stop.set()
+				self.talkTurn = None
+			self.talkTimer = self.root.after(300, self.pollTalk)
+			return
+
+		if turn is None:
+			turn = voice.VoiceTurn()
+			self.talkTurn = turn
+			threading.Thread(target=turn.listen, daemon=True).start()
+		elif turn.done.is_set():
+			self.talkTurn = None
+			if turn.error:
+				self.stopTalk()
+				self.showChatStatus(turn.error, transient=True)
+				return
+			text: str = turn.text.strip()
+			if text.startswith("/"):
+				self.stopTalk()
+				self.showChatStatus("Type slash commands manually.", transient=True)
+				return
+			if text:
+				self.input.insert("1.0", text)
+				self.send()
+				self.talkPending = self.pendingSend
+			self.talkTimer = self.root.after(100, self.pollTalk)
+			return
+
+		self.talkTimer = self.root.after(100, self.pollTalk)
+
 	def startDictation(self) -> None:
 		"""First click records the microphone, the second transcribes the clip into the message box."""
 		if self.transcribing:
 			return
+		self.stopTalk()
 		# The microphone would record a reply that is being read out.
 		voice.hush()
 		if self.recorder is not None:
@@ -632,10 +717,16 @@ class Composer:
 		# Voice input records with the platform's own tools and transcribes with the optional faster-whisper package.
 		self.recorder: voice.Recorder | None = None
 		self.transcribing: bool = False
+		self.talkDraft: tuple | None = None
+		self.talkPending: tuple | None = None
+		self.talkMuted: bool = False
+		self.talkTurn: voice.VoiceTurn | None = None
+		self.talkTimer: str | None = None
 		self.downloadBusy: bool = False
 		self.downloadOpen: tk.Toplevel | None = None
 		self.downloadFinish: Callable[[bool], None] | None = None
 		self.downloadDone: str = ""
+		tipButtons: list[ttk.Button] = [attach]
 		if voice.available():
 			self.micImages: dict[bool, ImageTk.PhotoImage] = {}
 			for listening in (False, True):
@@ -649,21 +740,48 @@ class Composer:
 				self.micImages[listening] = ImageTk.PhotoImage(mic.resize((18, 18), Image.Resampling.LANCZOS))
 			self.micButton: ttk.Button = ttk.Button(side, image=self.micImages[False], style="Attach.Tool.TButton", cursor="hand2", command=self.startDictation)
 			self.micButton.pack(side="left")
+			tipButtons.append(self.micButton)
+
+		self.talkImages: dict[bool, ImageTk.PhotoImage] = {}
+		for active in (False, True):
+			color = "#b7d4ff" if active else TEXT
+			speaker: Image.Image = Image.new("RGBA", (120, 120))
+			draw = ImageDraw.Draw(speaker)
+			draw.polygon([(6, 41), (27, 41), (58, 15), (58, 105), (27, 79), (6, 79)], fill=color)
+			draw.arc((17, 26, 85, 94), start=-48, end=48, fill=color, width=10)
+			draw.arc((-9, 0, 111, 120), start=-51, end=51, fill=color, width=10)
+			self.talkImages[active] = ImageTk.PhotoImage(speaker.resize((18, 18), Image.Resampling.LANCZOS))
+
+		self.talkButton: ttk.Button = ttk.Button(side, image=self.talkImages[False], style="Attach.Tool.TButton", cursor="hand2", command=self.toggleTalk)
+		self.talkButton.pack(side="left")
+		tipButtons.append(self.talkButton)
+		self.root.bind("<Escape>", lambda event: self.stopTalk(), add="+")
 		tip: tk.Toplevel | None = None
 		timer: str | None = None
 
-		def showTip() -> None:
+		def showTip(button: ttk.Button) -> None:
 			nonlocal tip, timer
 			timer = None
-			if not attach.winfo_viewable() or tip is not None:
+			if not button.winfo_viewable() or tip is not None:
 				return
-			tip = tk.Toplevel(attach, bg=EDGE)
+			if button is attach:
+				label: str = "Attach images"
+			elif button is self.talkButton:
+				label = "Start hands-free voice chat. Messages send after a pause."
+				if self.talkDraft is not None:
+					label = "Stop listening and speaking (Esc)"
+					if self.talkTurn:
+						label = self.talkTurn.status + ". " + label
+			else:
+				label = "Stop dictation and add text to the draft" if self.recorder else "Dictate a draft to review before sending"
+
+			tip = tk.Toplevel(button, bg=EDGE)
 			tip.withdraw()
 			tip.overrideredirect(True)
 			tip.transient(self.root)
-			tk.Label(tip, text="Attach images", bg="#27272e", fg=TEXT, font=(UI_FONT, 9), padx=9, pady=5).pack(padx=1, pady=1)
+			tk.Label(tip, text=label, bg="#27272e", fg=TEXT, font=(UI_FONT, 9), padx=9, pady=5).pack(padx=1, pady=1)
 			tip.update_idletasks()
-			tip.geometry(f"+{attach.winfo_rootx()}+{attach.winfo_rooty() - tip.winfo_reqheight() - 6}")
+			tip.geometry(f"+{button.winfo_rootx()}+{button.winfo_rooty() - tip.winfo_reqheight() - 6}")
 			tip.deiconify()
 
 		def toggleTip(event: tk.Event) -> None:
@@ -675,10 +793,11 @@ class Composer:
 				tip.destroy()
 				tip = None
 			if event.type == tk.EventType.Enter:
-				timer = attach.after(400, showTip)
+				timer = attach.after(400, showTip, event.widget)
 
-		for trigger in ("<Enter>", "<Leave>", "<ButtonPress>", "<Unmap>", "<KeyPress>"):
-			attach.bind(trigger, toggleTip)
+		for button in tipButtons:
+			for trigger in ("<Enter>", "<Leave>", "<ButtonPress>", "<Unmap>", "<KeyPress>"):
+				button.bind(trigger, toggleTip)
 		self.modelDisplay: tk.StringVar = tk.StringVar(value=self.modelLabel(self.chatModel.get()) + "  ▾")
 		self.chatModel.trace_add("write", self.refreshModelLabel)
 		self.modelFile.trace_add("write", self.refreshModelLabel)
