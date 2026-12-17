@@ -124,12 +124,12 @@ def register(file: Path, source: bytes, replace: bool = False) -> str:
 
 _discover()
 
-DESKTOP: set[str] = {"list_windows", "inspect_window", "point_to", "close_window", "screenshot", "click", "type_text", "press_key", "scroll", "wait_for", "verify_ui", "hold_key", "input_sequence", "gamepad_input", "capture_frames", "detect_stuck", "record_gameplay", "game_playtest"}
+DESKTOP: set[str] = {"list_windows", "open_application", "switch_window", "inspect_window", "point_to", "close_window", "screenshot", "click", "type_text", "press_key", "scroll", "wait_for", "verify_ui", "hold_key", "input_sequence", "gamepad_input", "capture_frames", "detect_stuck", "record_gameplay", "game_playtest"}
 GOALS: set[str] = {"set_goal", "check_goal", "checkpoint", "wait", "retry", "finish_goal"}
 # Tools that run a shell command line.
 SHELLS: set[str] = {"run_command", "run_background", "run_sandboxed"}
 # Reviewed on every call, even under Autonomous (only Desktop Full control lifts it), and never offered "Always in this chat".
-ALWAYS_REVIEWED: set[str] = {"screenshot", "plugin_permission", "use_plugin", "delete_file", "mcp_list", "mcp_call", "browser_screenshot", "blender_script", "search_memory", "remember", "restore_snapshot", "undo_last_edit", "create_tool"}
+ALWAYS_REVIEWED: set[str] = {"screenshot", "open_application", "plugin_permission", "use_plugin", "delete_file", "mcp_list", "mcp_call", "browser_screenshot", "blender_script", "search_memory", "remember", "restore_snapshot", "undo_last_edit", "create_tool"}
 # Ask first runs these without a review when the target lies inside the chat's working folder: each is snapshotted, so undo_last_edit takes it back.
 FOLDER_EDITS: set[str] = {"create_file", "edit_file", "apply_patch", "apply_diff", "create_directory"}
 

@@ -8,6 +8,7 @@ PARAMETERS: dict = {
 	"x": ("integer?", "X from screenshot left"),
 	"y": ("integer?", "Y from screenshot top"),
 	"name": ("string?", "Exact accessible name"),
+	"button": ("string?", "Unique button name, ignoring case, instead of coordinates or ID"),
 	"id": ("string?", "Automation ID"),
 	"double": ("boolean?", "Double click"),
 	"expect": ("string?", "Check for this exact accessible name in the same window after clicking"),
@@ -19,7 +20,29 @@ def run(path: Path, args: dict, stop: threading.Event, snapshots: dict[Path, byt
 	import win32gui
 
 	grant = args["_desktop"]
-	if "name" in args or "id" in args:
+	if "button" in args:
+		key: str = args["button"].strip().casefold()
+		if not key:
+			raise ValueError("Name a button to click.")
+		withoutArticle: str = key.removeprefix("the ")
+		labels: set[str] = {key, withoutArticle, key.removesuffix(" button"), withoutArticle.removesuffix(" button")}
+		grant.activate(args, stop)
+		match: dict | None = None
+		with auto.UIAutomationInitializerInThread():
+			for _, candidate in grant.controls(args, stop):
+				if candidate["type"] not in ("ButtonControl", "SplitButtonControl"):
+					continue
+				label: str = candidate["name"].strip().casefold()
+				if not label or label not in labels:
+					continue
+				if match:
+					raise ValueError("Several buttons match. No click sent.")
+				match = candidate
+
+		if not match or not match["enabled"]:
+			raise ValueError("No matching enabled button.")
+		args.update(x=match["x"], y=match["y"])
+	elif "name" in args or "id" in args:
 		grant.activate(args, stop)
 		with auto.UIAutomationInitializerInThread():
 			item: dict | None = grant.match(args, stop)

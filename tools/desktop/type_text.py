@@ -6,6 +6,7 @@ DESCRIPTION: str = "Type literal Unicode text into the focused field. Focus it f
 PARAMETERS: dict = {
 	"window": ("string?", "ID from list_windows, required in Full control"),
 	"text": ("string", "Literal text"),
+	"dictation": ("boolean?", "Require a focused, editable field and single-line text"),
 }
 
 def run(path: Path, args: dict, stop: threading.Event, snapshots: dict[Path, bytes]) -> str:
@@ -15,12 +16,24 @@ def run(path: Path, args: dict, stop: threading.Event, snapshots: dict[Path, byt
 	text: str = args["text"]
 	if not text:
 		raise ValueError("Provide text to type.")
+	dictation: bool = args.get("dictation", False)
+	if dictation and not text.isprintable():
+		raise ValueError("Dictation accepts one line of printable text.")
 	grant.activate(args, stop)
 	with auto.UIAutomationInitializerInThread():
 		focused = auto.GetFocusedControl()
 		if not focused or focused.IsPassword:
 			raise ValueError("No suitable focused field.")
+		if dictation:
+			if focused.ControlTypeName not in ("EditControl", "DocumentControl", "ComboBoxControl") or not focused.IsEnabled:
+				raise ValueError("Focus a text field before dictating.")
+			pattern = focused.GetPattern(auto.PatternId.ValuePattern)
+			if pattern and pattern.IsReadOnly:
+				raise ValueError("The focused field is read-only.")
+
 		for unit in memoryview(text.encode("utf-16-le")).cast("H"):
+			if dictation and not focused.HasKeyboardFocus:
+				raise ValueError("Field focus changed. Typing stopped.")
 			grant.window(args, stop, True)
 			if not auto.SendUnicodeChar(chr(unit)):
 				raise ValueError("Windows blocked text input.")

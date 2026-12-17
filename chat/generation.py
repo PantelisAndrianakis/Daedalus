@@ -695,7 +695,7 @@ class ChatGeneration:
 				runtime["plugins"] = plugins
 				runtime["capture"] = lambda data: emit("capture", "data:image/png;base64," + base64.b64encode(data).decode("ascii"))
 				if desktopCall:
-					if not desktop or (not desktop.target and not json.loads(desktopCall["arguments"]).get("window")):
+					if not desktop or (not desktop.target and desktopCall["name"] not in _desktop.FULL_COMMANDS and not json.loads(desktopCall["arguments"]).get("window")):
 						raise ValueError("No active window for this command.")
 					runtime["desktop"] = desktop
 					output: str = coding_tools.execute(desktopCall, approve, self.stopEvent, {}, session, runtime)

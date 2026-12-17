@@ -56,7 +56,8 @@ Ctrl+F or the magnifier finds text in the open chat
 Ctrl+Alt+F12 revokes Desktop Control
 
 With one window approved, type or say scroll up, scroll down, screenshot, show controls or point to Save. Replace Save with a visible control name.
-With Full control, turn on the speaker and focus the app before speaking. Each voice command targets the window active when speech starts.
+Turn on the speaker and say "click Save" or "type Hello there" to enter text in a focused field. Dictation preserves punctuation and does not press Enter.
+With Full control, say "open Notepad" or "switch to Calculator". Other voice shortcuts target the window active when speech starts.
 
 While a reply runs
 A message you send waits above the box. Send now stops the reply and sends it, Edit moves it back into the box, ✕ drops it.
@@ -169,7 +170,7 @@ class Composer:
 				return
 			if text:
 				self.input.insert("1.0", text)
-				self.send(voiceWindow=turn.window)
+				self.send(voiceWindow=turn.window or "")
 				self.talkPending = self.pendingSend
 			self.talkTimer = self.root.after(100, self.pollTalk)
 			return
@@ -1646,7 +1647,12 @@ class Composer:
 		if local and self.desktop and (self.desktop.target or voiceWindow is not None) and not self.planning and not self.goalArmed and not self.pendingImages and not self.pendingDocuments:
 			desktopCall: dict | None = _desktop.localCommand(text, voiceWindow)
 			if desktopCall:
-				if not self.desktop.target and not voiceWindow:
+				if desktopCall["name"] in _desktop.FULL_COMMANDS:
+					if self.desktop.target:
+						self.input.delete("1.0", "end")
+						self.showChatStatus("Opening apps and switching windows require Desktop Full control.", transient=True)
+						return
+				elif not self.desktop.target and not voiceWindow:
 					self.input.delete("1.0", "end")
 					self.showChatStatus("Focus an app outside Daedalus and repeat the voice command.", transient=True)
 					return
