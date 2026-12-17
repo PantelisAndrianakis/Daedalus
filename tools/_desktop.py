@@ -50,9 +50,37 @@ BROWSER_COMMANDS: dict[str, str] = {
 	"refresh": "refresh",
 	"reload": "refresh",
 }
-COMMAND_SEPARATOR: re.Pattern = re.compile(r'"[^"]*"|“[^”]*”|((?:,?\s+(?:and then|then|and)|,)\s+)(?=(?:open|launch|switch to|click|type|point to|label|scroll up|scroll down|show controls|take a screenshot|screenshot|search for|' + "|".join(VOICE_KEYS) + "|" + "|".join(BROWSER_COMMANDS) + r')\b)', re.IGNORECASE)
+WEBSITES: dict[str, str] = {
+	"youtube": "www.youtube.com",
+	"you tube": "www.youtube.com",
+	"google": "www.google.com",
+	"wikipedia": "www.wikipedia.org",
+	"github": "github.com",
+	"reddit": "www.reddit.com",
+}
+COMMAND_SEPARATOR: re.Pattern = re.compile(r'"[^"]*"|“[^”]*”|((?:,?\s+(?:and then|then|and)|,)\s+)(?=(?:open|launch|switch to|click|type|point to|label|scroll up|scroll down|show controls|take a screenshot|screenshot|go to|search (?:you ?tube )?for|' + "|".join(VOICE_KEYS) + "|" + "|".join(BROWSER_COMMANDS) + r')\b)', re.IGNORECASE)
 
-def localCommands(text: str, window: str | None) -> list[dict]:
+def websiteHost(text: str) -> str:
+	if not text.isascii() or not text.isprintable():
+		raise ValueError("Use a website name or a domain such as google.com.")
+	host: str = text.lower().removeprefix("https://").removesuffix("/")
+	host = WEBSITES.get(host, host).replace(" dot ", ".")
+	if len(host) > 253 or not re.fullmatch(r"(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}", host):
+		raise ValueError("Use a website name or a domain such as google.com.")
+	return host
+
+def browserWindow(hwnd: int) -> bool:
+	import psutil
+
+	try:
+		if win32gui.GetClassName(hwnd) != "Chrome_WidgetWin_1":
+			return False
+		pid: int = win32process.GetWindowThreadProcessId(hwnd)[1]
+		return psutil.Process(pid).name().lower() in ("chrome.exe", "msedge.exe", "brave.exe")
+	except (win32gui.error, psutil.Error) as error:
+		raise ValueError("The active window is unavailable. Repeat the command.") from error
+
+def localCommands(text: str, window: str | None, allowLaunch: bool = False) -> list[dict]:
 	calls: list[dict] = []
 	start: int = 0
 	if window is not None:
@@ -64,7 +92,7 @@ def localCommands(text: str, window: str | None) -> list[dict]:
 				if part.casefold().startswith("type "):
 					continue
 				# Keep phrases such as "search for copy and paste" out of the clipboard shortcuts.
-				if part.casefold().startswith("search for "):
+				if part.casefold().startswith(("search for ", "search youtube for ", "search you tube for ")):
 					following: str = text[separator.end():].casefold()
 					if following.startswith(tuple(VOICE_KEYS)):
 						continue
@@ -81,6 +109,21 @@ def localCommands(text: str, window: str | None) -> list[dict]:
 		calls.append(last)
 	elif calls:
 		raise ValueError("Incomplete final command. No commands ran.")
+
+	if allowLaunch and calls and calls[0]["name"] == "browser_action":
+		args: dict = json.loads(calls[0]["arguments"])
+		if args["action"] in ("navigate", "youtube"):
+			if window:
+				hwnd: int = int(window.split(":")[-1])
+				try:
+					if identity(hwnd) != window:
+						raise ValueError("The active window changed. Repeat the command.")
+				except win32gui.error as error:
+					raise ValueError("The active window closed. Repeat the command.") from error
+				if browserWindow(hwnd):
+					return calls
+
+			calls.insert(0, localCommand("open Chrome", ""))
 	return calls
 
 def localCommand(text: str, window: str | None = None) -> dict | None:
@@ -93,10 +136,14 @@ def localCommand(text: str, window: str | None = None) -> dict | None:
 	elif window is not None and key in BROWSER_COMMANDS:
 		name = "browser_action"
 		args["action"] = BROWSER_COMMANDS[key]
-	elif window is not None and key.startswith("search for "):
+	elif window is not None and key.startswith(("search for ", "search youtube for ", "search you tube for ")):
 		name = "browser_action"
-		args["action"] = "search"
-		args["query"] = command[len("search for "):].strip()
+		args["action"] = "search" if key.startswith("search for ") else "youtube"
+		args["query"] = command[key.index(" for ") + 5:].strip()
+	elif window is not None and key.startswith("go to "):
+		name = "browser_action"
+		args["action"] = "navigate"
+		args["query"] = websiteHost(command[6:].strip())
 	elif key in ("scroll up", "scroll down"):
 		name = "scroll"
 		args["steps"] = 3 if key == "scroll up" else -3
@@ -106,7 +153,11 @@ def localCommand(text: str, window: str | None = None) -> dict | None:
 		name = "inspect_window"
 		args["names_only"] = True
 	elif window is not None and key.startswith(("open ", "launch ", "switch to ", "click ", "type ")):
-		if key.startswith(("open ", "launch ")):
+		if key.startswith("open ") and (key[5:] in WEBSITES or "." in key[5:] or " dot " in key[5:]):
+			name = "browser_action"
+			args["action"] = "navigate"
+			args["query"] = websiteHost(command[5:].strip())
+		elif key.startswith(("open ", "launch ")):
 			name = "open_application"
 			args["app"] = command.partition(" ")[2].strip()
 		elif key.startswith("switch to "):

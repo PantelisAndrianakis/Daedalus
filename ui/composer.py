@@ -61,6 +61,7 @@ With Full control, say "open Notepad" or "switch to Calculator". Other voice sho
 Chain commands with "and" or "then", for example "open Notepad and type Hello World". After dictation, use "then" before the next command. An app must open a new window for the next action to use it.
 Say "press Enter", "select all", "copy", "paste", "undo" or "save". Try "select all, copy, then paste" or "type Hello then press Enter".
 In Chrome, Edge or Brave, say "new tab", "close tab", "go back", "go forward", "refresh" or "search for jazz". Try "open Chrome and search for jazz". Searches use the browser's default search engine. The last tab stays open.
+Say "open YouTube", "go to google dot com" or "new tab then search YouTube for music". With Full control, a website command opens Chrome if no supported browser is active.
 
 While a reply runs
 A message you send waits above the box. Send now stops the reply and sends it, Edit moves it back into the box, ✕ drops it.
@@ -1649,7 +1650,7 @@ class Composer:
 			return
 		if local and self.desktop and (self.desktop.target or voiceWindow is not None) and not self.planning and not self.goalArmed and not self.pendingImages and not self.pendingDocuments:
 			try:
-				desktopCalls: list[dict] = _desktop.localCommands(text, voiceWindow)
+				desktopCalls: list[dict] = _desktop.localCommands(text, voiceWindow, _desktop.fullAccess(self.desktop, self.current["id"]))
 				for call in desktopCalls:
 					if self.desktop.target and call["name"] in _desktop.FULL_COMMANDS:
 						raise ValueError("Opening apps and switching windows require Desktop Full control.")
