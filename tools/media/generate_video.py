@@ -9,7 +9,7 @@ DESCRIPTION: str = "Generate a video of any length on this computer with the vid
 PARAMETERS: dict = {
 	"prompt": ("string", "Detailed description of the video"),
 	"seconds": ("integer?", "Length in seconds, any length; the length of sound or video when given, else 3"),
-	"width": ("integer?", "Pixels, a multiple of 32 from 256; the model's default when omitted"),
+	"width": ("integer?", "Pixels, a multiple of 32 from 256; the model's default when omitted, which is the fastest. Leave width and height out unless the user asks for a size: 1920x1088 takes about 12 minutes per second of video"),
 	"height": ("integer?", "Pixels, a multiple of 32 from 256; the model's default when omitted"),
 	"seed": ("integer?", "Reuse a seed from an earlier result to remake it; random when omitted"),
 	"image": ("string?", "PNG, JPEG or BMP file to use as the first frame, cropped to fit, or a video to continue from its last frame; the prompt then describes what happens next. Images the user attached are listed with their paths"),

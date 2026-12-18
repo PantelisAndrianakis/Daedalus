@@ -34,9 +34,14 @@ WORKFLOW_VIDEO: str = "workflow-video.dgl"
 _INPUTS: dict[str, str] = {"image": "first_frame_path", "sound": "sound_path", "video": "video_path"}
 # ponytail: 5 s parts fit 24 GB at MiniMax H3's sizes; make it a models.json field if a model needs another length.
 SEGMENT_SECONDS: int = 5
+# Pixels times frames of the largest part proven on 24 GB with MiniMax H3 (1024x576, 5 s). Far above it sd-cli dies when sampling starts
+# (1920x1088 for 5 s: CUDA illegal memory access), so larger pictures are made in shorter parts.
+# ponytail: one budget for every model and card; make it a models.json field if another model proves a different limit.
+PART_VOLUME: int = 1024 * 576 * 121
 _COMPLETE: str = ".daedalus-complete"
 # A sampling bar reads "|=====>   | 3/30 - 1.23s/it"; loading bars count tensors in GB/s instead.
 _STEP: re.Pattern = re.compile(r"\|\s*(\d+)/(\d+)\s+-\s+[\d.]+(?:s/it|it/s)")
+_BAR: re.Pattern = re.compile(r"\d+/\d+\s+-\s+[\d.]+\s*(?:s/it|it/s|[KMG]?B/s)")
 _lock: threading.Lock = threading.Lock()
 
 class _Progress:
@@ -122,17 +127,25 @@ def download(kind: str, label: str, report: Callable[[int, int], None]) -> None:
 	downloads.hubDownload(model["repo"], report, revision=model["revision"], local_dir=str(target))
 	(target / _COMPLETE).touch()
 
+def partSeconds(label: str, values: dict) -> int:
+	"""Seconds one part may hold at this size: 5, fewer for a large picture, never under 1. Sizes left to the workflow are small enough for 5."""
+	if "width" not in values or "height" not in values:
+		return SEGMENT_SECONDS
+	fps: int = MODELS["video"][label].get("fps", 16)
+	return max(1, min(SEGMENT_SECONDS, (PART_VOLUME // (values["width"] * values["height"]) - 1) // fps))
+
 def longVideo(label: str, values: dict, stop: threading.Event, report: Callable[[str], None]) -> Path | None:
 	"""A video longer than one part, joined into one file. Each part starts from the last frame of the part before; with sound it takes its own stretch of the sound, and a redrawn video is cut into matching parts."""
 	from tools.media import _video
 
 	parts: list[Path] = []
 	left: int = values["seconds"]
-	count: int = -(-left // SEGMENT_SECONDS)
+	size: int = partSeconds(label, values)
+	count: int = -(-left // size)
 	while left > 0:
 		report(lang.tr("{0}: part {1} of {2}").format(label, len(parts) + 1, count))
-		start: int = len(parts) * SEGMENT_SECONDS
-		part: dict = values | {"seconds": min(left, SEGMENT_SECONDS)}
+		start: int = len(parts) * size
+		part: dict = values | {"seconds": min(left, size)}
 		if "video" in values:
 			part["video"] = str(_video.cut(Path(values["video"]), start, part["seconds"]))
 		elif parts:
@@ -143,13 +156,13 @@ def longVideo(label: str, values: dict, stop: threading.Event, report: Callable[
 		if made is None:
 			return None
 		parts.append(made)
-		left -= SEGMENT_SECONDS
+		left -= size
 	# Text parts repeat the last frame of the part before, so the join drops it; with sound or a redrawn video, dropping it would skip a frame's sound.
 	return _video.join(parts, "sound" not in values and "video" not in values)
 
 def generate(kind: str, label: str, values: dict, stop: threading.Event, report: Callable[[str], None]) -> Path | None:
 	"""Run the workflow of label with values as its DGL variables (prompt, seed, width, height; seconds becomes frames at the model's fps; image runs the image workflow from that first frame). The output file, or None when stopped."""
-	if kind == "video" and values.get("seconds", 0) > SEGMENT_SECONDS:
+	if kind == "video" and values.get("seconds", 0) > partSeconds(label, values):
 		return longVideo(label, values, stop, report)
 	if "seconds" in values:
 		fps: int = MODELS[kind][label].get("fps", 16)
@@ -191,7 +204,9 @@ def generate(kind: str, label: str, values: dict, stop: threading.Event, report:
 		threading.Thread(target=watch, daemon=True).start()
 		pending: str = ""
 		shown: float = 0.0
-		# The first progress bar is sampling; later ones are tiled VAE decodes that each restart at 1, so they get one "decoding" line.
+		# The first progress bar after "sampling started" is sampling; later ones are tiled VAE decodes that each restart at 1, so they get one "decoding" line.
+		# Bars before it belong to the text encoder and were once shown as steps.
+		started: bool = False
 		sampled: bool = False
 		decoding: bool = False
 		try:
@@ -203,9 +218,12 @@ def generate(kind: str, label: str, values: dict, stop: threading.Event, report:
 					text: str = line.strip()
 					if not text:
 						continue
-					tail.append(text)
+					# Loading and sampling bars redraw many times a second and would push the error out of the tail.
+					if not _BAR.search(text):
+						tail.append(text)
+					started = started or "sampling started" in text
 					match: re.Match | None = _STEP.search(text)
-					if match is None:
+					if match is None or not started:
 						continue
 					if sampled and not decoding:
 						decoding = True
@@ -220,7 +238,8 @@ def generate(kind: str, label: str, values: dict, stop: threading.Event, report:
 	if stop.is_set():
 		return None
 	if process.returncode or not path.is_file():
-		raise RuntimeError(f"stable-diffusion.cpp failed (exit {process.returncode}): " + " | ".join(tail))
+		# What went wrong first, since the caller may only show the start of this.
+		raise RuntimeError(f"stable-diffusion.cpp failed (exit {process.returncode}): " + " | ".join([line for line in tail if "[E]" in line or "error" in line.lower()] or tail))
 	if region:
 		from tools.media import _video
 

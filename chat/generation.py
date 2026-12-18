@@ -835,7 +835,7 @@ class ChatGeneration:
 					if label is None:
 						raise ValueError(f"{kind.capitalize()} generation is off or needs an NVIDIA GPU. See Settings, Local model, {kind.capitalize()} generation.")
 					# Parts after the first of a long video start from the last frame, so they need the image workflow too.
-					if not mediagen.ready(kind, label, "image" in values or values.get("seconds", 0) > mediagen.SEGMENT_SECONDS):
+					if not mediagen.ready(kind, label, "image" in values or values.get("seconds", 0) > (mediagen.partSeconds(label, values) if kind == "video" else mediagen.SEGMENT_SECONDS)):
 						answer: queue.Queue = queue.Queue()
 						self.events.put(("media_setup", (kind, label, answer.put)))
 						completed: bool | None = None
